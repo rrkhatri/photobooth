@@ -105,13 +105,16 @@ io.on('connection', (socket) => {
     cb?.({ ok: true, partnerName: target.host.name })
   })
 
-  socket.on('session:start', () => {
+  socket.on('session:start', (data?: { gapSeconds?: number } | null) => {
     if (!room || role !== 'host' && role !== 'guest') return
     if (!room.guest || room.activeSession) return
+    // The partner who taps start sets the pace for both phones.
+    const raw = Math.round(Number(data?.gapSeconds))
+    const gapSeconds = Number.isFinite(raw) ? Math.min(30, Math.max(1, raw)) : 5
     room.activeSession = true
     room.session = { photos: new Map() }
-    io.to(room.code).emit('session:begin')
-    console.log(`[session] booth ${room.code} session started`)
+    io.to(room.code).emit('session:begin', { gapSeconds })
+    console.log(`[session] booth ${room.code} session started (${gapSeconds}s between shots)`)
   })
 
   socket.on('photo:captured', (data: { index: number; photo: string }) => {

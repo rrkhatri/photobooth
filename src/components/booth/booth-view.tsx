@@ -6,12 +6,13 @@ import { CameraOff, ChevronLeft, Heart, Loader2, RefreshCw, Sparkles, Video, Vid
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { FILTERS, POSE_PROMPTS, SHOT_COUNT, filterCss, type BoothMode } from './types'
+import { FILTERS, POSE_PROMPTS, SHOT_COUNT, filterCss, type BoothMode, DEFAULT_GAP_SECONDS, GAP_STORAGE_KEY, clampGapSeconds } from './types'
 import { renderDemoPhoto } from './demo'
 import { playShutter, playTick } from './audio'
+import { GapControl } from './gap-control'
 
 export interface BoothSocketApi {
-  startSession: () => void
+  startSession: (gapSeconds: number) => void
   sendPhoto: (index: number, photo: string) => void
   sendComplete: () => void
   sendPreviewFrame: (frame: string) => void
@@ -26,8 +27,14 @@ interface BoothViewProps {
   partnerOnline: boolean
   sessionRunning: boolean
   partnerPhotos: string[]
+  /** wait between shots broadcast by the partner who started (live mode) */
+  sessionGap?: number | null
+  /** prefill the pace setting — pass mode uses the creator's chosen gap */
+  initialGap?: number
+  /** custom header subtitle (pass mode) */
+  subtitle?: string | null
   socket: BoothSocketApi
-  onComplete: (photos: string[]) => void
+  onComplete: (photos: string[], gapSeconds: number) => void
   onExit: () => void
 }
 
@@ -64,6 +71,9 @@ export function BoothView({
   partnerOnline,
   sessionRunning,
   partnerPhotos,
+  sessionGap,
+  initialGap,
+  subtitle,
   socket,
   onComplete,
   onExit,
@@ -102,9 +112,34 @@ export function BoothView({
   const [photos, setPhotos] = useState<string[]>([])
   const [previewOn, setPreviewOn] = useState(true)
   const [pipLive, setPipLive] = useState(false)
+  /* Seconds between shots — configured before the capturing starts.
+     Prefilled from the session (pass mode) or the last used value, default 5s. */
+  const [gapSeconds, setGapSeconds] = useState(() => {
+    if (initialGap) return clampGapSeconds(initialGap)
+    try {
+      const stored = localStorage.getItem(GAP_STORAGE_KEY)
+      if (stored !== null) return clampGapSeconds(Number(stored))
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_GAP_SECONDS
+  })
 
   filterIdRef.current = filterId
   demoModeRef.current = demoMode
+  const gapRef = useRef(gapSeconds)
+  gapRef.current = gapSeconds
+
+  const changeGap = (value: number) => {
+    const clamped = clampGapSeconds(value)
+    setGapSeconds(clamped)
+    gapRef.current = clamped
+    try {
+      localStorage.setItem(GAP_STORAGE_KEY, String(clamped))
+    } catch {
+      /* ignore */
+    }
+  }
 
   /* ---------- camera ---------- */
 
@@ -189,19 +224,13 @@ export function BoothView({
     setPhotos([])
     setCapturedPreview(null)
     try {
-      for (let n = 3; n >= 1; n--) {
-        setCountdown(n)
-        playTick()
-        await sleep(1000)
-        if (!runningRef.current) return
-      }
-      setCountdown(null)
-
+      const gap = gapRef.current
       const captured: string[] = []
       for (let i = 0; i < SHOT_COUNT; i++) {
         setActivePrompt(POSE_PROMPTS[i])
         setCapturedPreview(null)
-        for (let n = 3; n >= 1; n--) {
+        // the configured wait between shots: a countdown you can pose to
+        for (let n = gap; n >= 1; n--) {
           setCountdown(n)
           playTick()
           await sleep(1000)
@@ -230,7 +259,7 @@ export function BoothView({
       setActivePrompt(null)
       if (mode === 'couple') socket.sendComplete()
       setPhase('developing')
-      onComplete(captured)
+      onComplete(captured, gap)
     } finally {
       runningRef.current = false
     }
@@ -244,12 +273,17 @@ export function BoothView({
   useEffect(() => {
     if (sessionRunning && !sessionStartedRef.current) {
       sessionStartedRef.current = true
+      // our partner started on their phone — run at their broadcast pace
+      if (typeof sessionGap === 'number' && sessionGap >= 1) {
+        setGapSeconds(sessionGap)
+        gapRef.current = sessionGap
+      }
       void runSessionRef.current()
     }
     if (!sessionRunning) {
       sessionStartedRef.current = false
     }
-  }, [sessionRunning])
+  }, [sessionRunning, sessionGap])
 
   useEffect(() => {
     return () => {
@@ -309,12 +343,13 @@ export function BoothView({
   const startEnabled =
     phase === 'idle' &&
     (demoMode || cameraState === 'ready') &&
-    (mode === 'solo' || partnerOnline)
+    (mode !== 'couple' || partnerOnline)
 
   const handleStart = () => {
     if (!startEnabled) return
     if (mode === 'couple') {
-      socket.startSession()
+      // tapping start broadcasts this pace to both phones
+      socket.startSession(gapRef.current)
     } else {
       void runSession()
     }
@@ -340,9 +375,13 @@ export function BoothView({
         </Button>
         <div className="flex flex-1 flex-col items-center">
           <p className="font-display text-sm font-semibold text-stone-800">
-            {mode === 'couple' ? `Booth ${roomCode ?? ''}` : 'Solo booth'}
+            {mode === 'solo'
+              ? 'Solo booth'
+              : mode === 'pass' && !roomCode
+                ? 'Your part of the booth'
+                : `Booth ${roomCode ?? ''}`}
           </p>
-          {mode === 'couple' && (
+          {mode === 'couple' ? (
             <p className="flex items-center gap-1.5 text-xs text-stone-500">
               <span
                 className={`inline-block size-1.5 rounded-full ${
@@ -353,7 +392,14 @@ export function BoothView({
                 ? `${partnerName ?? 'Your partner'} is here`
                 : 'Partner offline — you can go solo'}
             </p>
-          )}
+          ) : mode === 'pass' ? (
+            <p className="max-w-[16rem] truncate text-xs text-stone-500">
+              {subtitle ??
+                (partnerName
+                  ? `${partnerName} finished their part — now you`
+                  : 'Four poses, then share the booth')}
+            </p>
+          ) : null}
         </div>
         {mode === 'couple' ? (
           <div className="flex items-center gap-2">
@@ -611,6 +657,18 @@ export function BoothView({
         </div>
       </div>
 
+      {/* gap setting — configured before the capturing starts */}
+      {phase === 'idle' && (
+        <div className="mt-5 rounded-2xl border border-rose-100 bg-white/70 p-4">
+          <GapControl gap={gapSeconds} onChange={changeGap} />
+          {mode === 'couple' && partnerOnline && (
+            <p className="mt-2 text-xs text-stone-400">
+              Whoever taps start sets this pace on both phones.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* demo toggle when camera IS available */}
       {cameraReady && phase === 'idle' && (
         <div className="mt-3 flex items-center justify-center gap-2 text-sm text-stone-500">
@@ -637,13 +695,21 @@ export function BoothView({
             ? partnerOnline
               ? 'Start for both of you'
               : 'Waiting for your partner…'
-            : 'Start session')}
+            : mode === 'pass'
+              ? 'Start my part'
+              : 'Start session')}
         {phase === 'running' && 'Say cheese…'}
         {phase === 'developing' && 'Developing…'}
       </Button>
       {mode === 'couple' && partnerOnline && phase === 'idle' && (
         <p className="mt-2 text-center text-xs text-stone-500">
-          One tap starts the same 3-2-1 countdown on both phones.
+          One tap starts the same {gapSeconds}-second countdown on both phones.
+        </p>
+      )}
+      {mode === 'pass' && phase === 'idle' && (
+        <p className="mt-2 text-center text-xs text-stone-500">
+          Four poses with {gapSeconds}-second breathers — you&apos;ll get a link for your
+          partner right after.
         </p>
       )}
     </div>

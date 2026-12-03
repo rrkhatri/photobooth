@@ -21,7 +21,7 @@ const quicksand = Quicksand({
 export const metadata: Metadata = {
   title: "Booth for Two — a photobooth for long-distance couples",
   description:
-    "Sync a photobooth session with your long-distance partner, pose at the same moment on a shared countdown, and keep the strip you made together.",
+    "Take your four poses, send the booth link to your long-distance partner, and your photo strip develops the moment you've both posed — no need to be online at the same time.",
   keywords: ["photobooth", "long distance", "couples", "photo strip", "LDR"],
   icons: {
     icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",

@@ -1,6 +1,42 @@
-export type BoothMode = 'solo' | 'couple'
+export type BoothMode = 'solo' | 'couple' | 'pass'
 
-export type View = 'home' | 'waiting' | 'booth' | 'result' | 'gallery'
+export type View = 'home' | 'waiting' | 'booth' | 'result' | 'gallery' | 'share'
+
+/* ---------- capture pacing ---------- */
+
+/** Default wait between shots, in seconds */
+export const DEFAULT_GAP_SECONDS = 5
+export const MIN_GAP_SECONDS = 1
+export const MAX_GAP_SECONDS = 30
+
+export function clampGapSeconds(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_GAP_SECONDS
+  return Math.min(MAX_GAP_SECONDS, Math.max(MIN_GAP_SECONDS, Math.round(value)))
+}
+
+/* ---------- "pass the booth" sessions ---------- */
+
+export interface PassSessionAwaiting {
+  status: 'awaiting-partner'
+  code: string
+  nameA: string
+  gapSeconds: number
+  createdAt: string
+}
+
+export interface PassSessionComplete {
+  status: 'complete'
+  code: string
+  nameA: string
+  nameB: string | null
+  gapSeconds: number
+  photosA: string[]
+  photosB: string[]
+  createdAt: string
+  completedAt: string
+}
+
+export type PassSession = PassSessionAwaiting | PassSessionComplete
 
 export interface FilterDef {
   id: string
@@ -30,6 +66,14 @@ export const SHOT_COUNT = 4
 
 export const DEFAULT_CAPTION_COUPLE = 'miles apart, one booth'
 export const DEFAULT_CAPTION_SOLO = 'solo but loved'
+
+/** The localStorage key remembering the last used wait between shots */
+export const GAP_STORAGE_KEY = 'booth-gap-seconds'
+
+/** The localStorage key marking a booth code as "created on this device" */
+export function passMarkerKey(code: string): string {
+  return `booth-pass-${code}`
+}
 
 export interface CoupleSide {
   name: string

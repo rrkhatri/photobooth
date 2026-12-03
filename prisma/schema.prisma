@@ -22,3 +22,21 @@ model Strip {
 
   @@index([createdAt])
 }
+
+// A "pass the booth" session: one partner finishes their 4 poses, a link with
+// the code is sent over, and the other partner completes their part whenever
+// they like. The strip is composited once both sides are done.
+model BoothSession {
+  id         String   @id @default(cuid())
+  code       String   @unique // 4-char share code, e.g. "K7QP"
+  gapSeconds Int      @default(5) // seconds between shots the creator chose
+  nameA      String   // partner A (creator) display name
+  photosA    String   // JSON string[4] of photo data URLs
+  nameB      String?  // partner B display name
+  photosB    String?  // JSON string[4] of photo data URLs
+  doneB      Boolean  @default(false) // true once both sides are complete
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([createdAt])
+}

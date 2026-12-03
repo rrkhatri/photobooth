@@ -1,0 +1,28 @@
+/** Quick check: session:start now broadcasts gapSeconds in session:begin */
+import { io } from 'socket.io-client'
+
+const A = io('http://localhost:3003', { transports: ['websocket'] })
+const B = io('http://localhost:3003', { transports: ['websocket'] })
+
+const done = (ok: boolean, msg: string) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} — ${msg}`)
+  A.disconnect()
+  B.disconnect()
+  process.exit(ok ? 0 : 1)
+}
+
+A.on('room:create', () => {})
+A.emit('room:create', { name: 'Rohan' }, (res: { ok: boolean; roomCode?: string }) => {
+  if (!res.ok || !res.roomCode) return done(false, 'create failed')
+  B.emit('room:join', { code: res.roomCode, name: 'Priya' }, (join: { ok: boolean }) => {
+    if (!join.ok) return done(false, 'join failed')
+    B.on('session:begin', (data?: { gapSeconds?: number }) => {
+      const gap = data?.gapSeconds
+      if (gap === 8) done(true, `session:begin broadcast gapSeconds=${gap}`)
+      else done(false, `expected gapSeconds=8, got ${JSON.stringify(data)}`)
+    })
+    A.emit('session:start', { gapSeconds: 8 })
+  })
+})
+
+setTimeout(() => done(false, 'timeout waiting for session:begin'), 4000)

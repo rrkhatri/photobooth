@@ -2,31 +2,44 @@
 
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Camera, HeartHandshake, Images, KeyRound, Loader2 } from 'lucide-react'
+import { ArrowRight, Camera, HeartHandshake, Images, KeyRound, Link2, Loader2, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 interface HomeViewProps {
   defaultName: string
+  onPassStart: (name: string) => void
+  onOpenCode: (code: string) => void
   onCreate: (name: string) => Promise<void>
   onJoin: (code: string, name: string) => Promise<void>
   onSolo: () => void
   onGallery: () => void
 }
 
-type Panel = 'create' | 'join' | null
+type Panel = 'pass' | 'live' | null
+type LivePanel = 'create' | 'join' | null
 
 const STEPS = [
-  { title: 'One of you opens a booth', detail: 'and gets a 4-letter code' },
-  { title: 'The other joins with the code', detail: 'from anywhere in the world' },
-  { title: 'Pose at the same moment', detail: 'and keep one strip, together' },
+  { title: 'You take your four poses', detail: 'alone, whenever you feel like it' },
+  { title: 'Send the booth link over', detail: 'they open it on any phone or laptop' },
+  { title: 'They finish their part', detail: 'your strip develops once both sides are done' },
 ]
 
-export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: HomeViewProps) {
+export function HomeView({
+  defaultName,
+  onPassStart,
+  onOpenCode,
+  onCreate,
+  onJoin,
+  onSolo,
+  onGallery,
+}: HomeViewProps) {
   const [panel, setPanel] = useState<Panel>(null)
+  const [livePanel, setLivePanel] = useState<LivePanel>(null)
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
+  const [openCode, setOpenCode] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -42,7 +55,6 @@ export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: H
     } catch {
       /* private mode etc. — not important */
     }
-     
   }, [])
 
   const rememberName = (value: string) => {
@@ -51,6 +63,18 @@ export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: H
     } catch {
       /* ignore */
     }
+  }
+
+  const handlePassStart = () => {
+    if (!name.trim() || busy) return
+    rememberName(name.trim())
+    onPassStart(name.trim())
+  }
+
+  const handleOpenCode = () => {
+    const clean = openCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (clean.length < 4) return
+    onOpenCode(clean.slice(0, 8))
   }
 
   const handleCreate = async () => {
@@ -85,43 +109,53 @@ export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: H
           Booth for Two
         </h1>
         <p className="mt-3 text-base text-stone-600 sm:text-lg">
-          A photobooth for long-distance love. Sync a session with your person,
-          pose at the same moment, and keep the strip you made together.
+          A photobooth for long-distance love. Take your four poses, send the
+          booth link over, and your strip develops the moment you&apos;ve both
+          posed — no scheduling, no timezones.
         </p>
       </div>
 
       <div className="mx-auto mt-8 grid max-w-3xl gap-4 sm:grid-cols-2">
-        {/* Create */}
+        {/* Pass the booth — featured */}
         <button
           type="button"
-          onClick={() => setPanel(panel === 'create' ? null : 'create')}
-          aria-expanded={panel === 'create'}
-          className={`rounded-2xl border p-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-lg ${
-            panel === 'create'
+          onClick={() => {
+            setPanel(panel === 'pass' ? null : 'pass')
+            setLivePanel(null)
+          }}
+          aria-expanded={panel === 'pass'}
+          className={`relative rounded-2xl border p-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-lg ${
+            panel === 'pass'
               ? 'border-rose-300 bg-rose-50/80 shadow-md shadow-rose-100'
               : 'border-rose-100 bg-white shadow-sm'
           }`}
         >
+          <span className="absolute right-4 top-4 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+            No syncing needed
+          </span>
           <span className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
-              <HeartHandshake className="size-5" aria-hidden />
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+              <Send className="size-5" aria-hidden />
             </span>
             <span>
-              <span className="block font-semibold text-stone-900">Create a booth</span>
+              <span className="block font-semibold text-stone-900">Pass the booth</span>
               <span className="block text-sm text-stone-500">
-                Get a code, share it with your person
+                Do your part now, send the link, they finish theirs later
               </span>
             </span>
           </span>
         </button>
 
-        {/* Join */}
+        {/* Live booth */}
         <button
           type="button"
-          onClick={() => setPanel(panel === 'join' ? null : 'join')}
-          aria-expanded={panel === 'join'}
+          onClick={() => {
+            setPanel(panel === 'live' ? null : 'live')
+            setLivePanel(null)
+          }}
+          aria-expanded={panel === 'live'}
           className={`rounded-2xl border p-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-lg ${
-            panel === 'join'
+            panel === 'live'
               ? 'border-rose-300 bg-rose-50/80 shadow-md shadow-rose-100'
               : 'border-rose-100 bg-white shadow-sm'
           }`}
@@ -131,9 +165,9 @@ export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: H
               <KeyRound className="size-5" aria-hidden />
             </span>
             <span>
-              <span className="block font-semibold text-stone-900">Join a booth</span>
+              <span className="block font-semibold text-stone-900">Pose together, live</span>
               <span className="block text-sm text-stone-500">
-                Your partner is waiting with a code
+                Same countdown on both phones, at the same moment
               </span>
             </span>
           </span>
@@ -189,84 +223,164 @@ export function HomeView({ defaultName, onCreate, onJoin, onSolo, onGallery }: H
             className="overflow-hidden"
           >
             <div className="mx-auto mt-5 max-w-xl rounded-2xl border border-rose-200 bg-white p-6 shadow-lg shadow-rose-100/60">
-              {panel === 'create' ? (
+              {panel === 'pass' ? (
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="booth-name">Your name</Label>
+                    <Label htmlFor="pass-name">Your name</Label>
                     <Input
-                      id="booth-name"
+                      id="pass-name"
                       value={name}
                       onChange={(event) => setName(event.target.value)}
                       placeholder="What should they call you?"
                       maxLength={24}
-                      onKeyDown={(event) => event.key === 'Enter' && void handleCreate()}
+                      onKeyDown={(event) => event.key === 'Enter' && handlePassStart()}
                     />
                   </div>
                   <Button
-                    onClick={() => void handleCreate()}
+                    onClick={handlePassStart}
                     disabled={!name.trim() || busy}
                     className="w-full bg-rose-600 hover:bg-rose-700"
                   >
-                    {busy ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" aria-hidden /> Opening your booth…
-                      </>
-                    ) : (
-                      'Open our booth'
-                    )}
+                    Start my part
                   </Button>
                   <p className="text-center text-xs text-stone-500">
-                    You will get a 4-letter code to share with your partner.
+                    Four poses with a 5-second breather by default — you can change
+                    the timing right before the booth starts. Then you get a link
+                    to send to your person.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="booth-code">Booth code</Label>
-                      <Input
-                        id="booth-code"
-                        value={code}
-                        onChange={(event) =>
-                          setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-                        }
-                        placeholder="ABCD"
-                        maxLength={4}
-                        className="text-center font-mono text-lg font-semibold tracking-[0.35em]"
-                        inputMode="text"
-                        autoCapitalize="characters"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="join-name">Your name</Label>
-                      <Input
-                        id="join-name"
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        placeholder="Your name"
-                        maxLength={24}
-                      />
-                    </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      variant={livePanel === 'create' ? 'default' : 'outline'}
+                      onClick={() => setLivePanel('create')}
+                      className={livePanel === 'create' ? 'bg-rose-600 hover:bg-rose-700' : ''}
+                    >
+                      Create a booth
+                    </Button>
+                    <Button
+                      variant={livePanel === 'join' ? 'default' : 'outline'}
+                      onClick={() => setLivePanel('join')}
+                      className={livePanel === 'join' ? 'bg-rose-600 hover:bg-rose-700' : ''}
+                    >
+                      Join with a code
+                    </Button>
                   </div>
-                  <Button
-                    onClick={() => void handleJoin()}
-                    disabled={!name.trim() || code.trim().length < 4 || busy}
-                    className="w-full bg-rose-600 hover:bg-rose-700"
-                  >
-                    {busy ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" aria-hidden /> Joining…
-                      </>
-                    ) : (
-                      'Join the booth'
-                    )}
-                  </Button>
+                  {livePanel === 'create' && (
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="booth-name">Your name</Label>
+                        <Input
+                          id="booth-name"
+                          value={name}
+                          onChange={(event) => setName(event.target.value)}
+                          placeholder="What should they call you?"
+                          maxLength={24}
+                          onKeyDown={(event) => event.key === 'Enter' && void handleCreate()}
+                        />
+                      </div>
+                      <Button
+                        onClick={() => void handleCreate()}
+                        disabled={!name.trim() || busy}
+                        className="w-full bg-rose-600 hover:bg-rose-700"
+                      >
+                        {busy ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" aria-hidden /> Opening your booth…
+                          </>
+                        ) : (
+                          'Open our booth'
+                        )}
+                      </Button>
+                      <p className="text-center text-xs text-stone-500">
+                        You will get a 4-letter code to share with your partner.
+                      </p>
+                    </div>
+                  )}
+                  {livePanel === 'join' && (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-2">
+                          <Label htmlFor="booth-code">Booth code</Label>
+                          <Input
+                            id="booth-code"
+                            value={code}
+                            onChange={(event) =>
+                              setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                            }
+                            placeholder="ABCD"
+                            maxLength={4}
+                            className="text-center font-mono text-lg font-semibold tracking-[0.35em]"
+                            inputMode="text"
+                            autoCapitalize="characters"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="join-name">Your name</Label>
+                          <Input
+                            id="join-name"
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                            placeholder="Your name"
+                            maxLength={24}
+                          />
+                        </div>
+                      </div>
+                      <Button
+                        onClick={() => void handleJoin()}
+                        disabled={!name.trim() || code.trim().length < 4 || busy}
+                        className="w-full bg-rose-600 hover:bg-rose-700"
+                      >
+                        {busy ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" aria-hidden /> Joining…
+                          </>
+                        ) : (
+                          'Join the booth'
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* open a shared booth by code */}
+      <div className="mx-auto mt-6 max-w-xl">
+        <div className="flex items-center gap-3 rounded-2xl border border-rose-100 bg-white/70 p-4">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+            <Link2 className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-stone-800">Got a booth link from your person?</p>
+            <p className="text-xs text-stone-500">Or just the code — type it here</p>
+          </div>
+          <Input
+            value={openCode}
+            onChange={(event) =>
+              setOpenCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+            }
+            onKeyDown={(event) => event.key === 'Enter' && handleOpenCode()}
+            placeholder="CODE"
+            maxLength={8}
+            aria-label="Booth code"
+            className="w-28 text-center font-mono font-semibold tracking-[0.2em]"
+          />
+          <Button
+            size="sm"
+            onClick={handleOpenCode}
+            disabled={openCode.trim().length < 4}
+            className="shrink-0 bg-rose-600 hover:bg-rose-700"
+          >
+            Open
+            <ArrowRight className="size-4" aria-hidden />
+          </Button>
+        </div>
+      </div>
 
       <div className="mx-auto mt-10 max-w-3xl">
         <div className="grid gap-3 sm:grid-cols-3">

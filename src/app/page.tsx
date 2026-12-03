@@ -1,28 +1,58 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
-import { HeartHandshake } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
+import { BoothShell } from '@/components/booth/booth-shell'
 import { useBoothSocket } from '@/components/booth/use-booth-socket'
-import { FloatingHearts } from '@/components/booth/hearts-bg'
 import { HomeView } from '@/components/booth/home-view'
 import { WaitingView } from '@/components/booth/waiting-view'
 import { BoothView } from '@/components/booth/booth-view'
 import { ResultView, type StripContext } from '@/components/booth/result-view'
 import { GalleryView } from '@/components/booth/gallery-view'
-import { DEFAULT_CAPTION_COUPLE, DEFAULT_CAPTION_SOLO, type BoothMode, type View } from '@/components/booth/types'
+import { ShareView } from '@/components/booth/share-view'
+import {
+  DEFAULT_CAPTION_COUPLE,
+  DEFAULT_CAPTION_SOLO,
+  passMarkerKey,
+  type BoothMode,
+  type PassSession,
+  type View,
+} from '@/components/booth/types'
+
+/** POST with a couple of retries for transient network hiccups. */
+async function postJsonRetry(url: string, body: unknown, attempts = 3): Promise<Response | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (response.ok) return response
+      if (response.status >= 400 && response.status < 500) return response // retrying won't help
+    } catch {
+      /* network hiccup — try again in a moment */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 900))
+  }
+  return null
+}
 
 export default function BoothForTwoPage() {
   const [view, setView] = useState<View>('home')
   const [mode, setMode] = useState<BoothMode>('couple')
   const [myName, setMyName] = useState('')
   const [ownPhotos, setOwnPhotos] = useState<string[]>([])
+  const [ownGap, setOwnGap] = useState(5)
   const [ownDone, setOwnDone] = useState(false)
   const [stripCtx, setStripCtx] = useState<StripContext | null>(null)
   const [round, setRound] = useState(0)
+  const [passShare, setPassShare] = useState<{ code: string; myName: string } | null>(null)
   const socket = useBoothSocket()
   const { toast } = useToast()
+  const router = useRouter()
 
   const viewRef = useRef(view)
   useEffect(() => {
@@ -35,6 +65,7 @@ export default function BoothForTwoPage() {
     setOwnPhotos([])
     setOwnDone(false)
     setStripCtx(null)
+    setPassShare(null)
   }
 
   useEffect(() => {
@@ -117,8 +148,16 @@ export default function BoothForTwoPage() {
     setView('booth')
   }
 
-  const handleBoothComplete = (photos: string[]) => {
+  const handlePassStart = (name: string) => {
+    setMyName(name)
+    setMode('pass')
+    setRound((value) => value + 1)
+    setView('booth')
+  }
+
+  const handleBoothComplete = (photos: string[], gapSeconds: number) => {
     setOwnPhotos(photos)
+    setOwnGap(gapSeconds)
     setOwnDone(true)
   }
 
@@ -129,9 +168,10 @@ export default function BoothForTwoPage() {
     setView('result')
   }
 
-  /* Wait for partner photos once my own session is done.
-     Every transition is scheduled in a timer so the effect itself never
-     calls setState synchronously (react-hooks/set-state-in-effect). */
+  /* Wait for the partner photos once my own session is done, or — in pass
+     mode — save my part and show the share link. Every transition is
+     scheduled in a timer so the effect itself never calls setState
+     synchronously (react-hooks/set-state-in-effect). */
   useEffect(() => {
     if (!ownDone || view !== 'booth') return
 
@@ -152,6 +192,42 @@ export default function BoothForTwoPage() {
         description: 'We saved your side as a solo strip instead.',
       })
       finishStrip(buildSoloFallback())
+    }
+
+    /* pass mode: save this part and hand over the share link */
+    if (mode === 'pass') {
+      let cancelled = false
+      const timer = setTimeout(() => {
+        void (async () => {
+          const response = await postJsonRetry('/api/sessions', {
+            name: myName,
+            photos: ownPhotos,
+            gapSeconds: ownGap,
+          })
+          if (cancelled) return
+          if (response && response.ok) {
+            const data = (await response.json()) as { code: string }
+            try {
+              localStorage.setItem(passMarkerKey(data.code), '1')
+            } catch {
+              /* ignore */
+            }
+            setPassShare({ code: data.code, myName })
+            setView('share')
+          } else {
+            toast({
+              title: 'Could not save your booth',
+              description: 'Check your connection and try the booth again.',
+              variant: 'destructive',
+            })
+            resetToHome()
+          }
+        })()
+      }, 900)
+      return () => {
+        cancelled = true
+        clearTimeout(timer)
+      }
     }
 
     if (mode === 'solo') {
@@ -181,8 +257,23 @@ export default function BoothForTwoPage() {
     const delay = socket.partnerOnline ? 22000 : 1800
     const timer = setTimeout(finishSoloFallback, delay)
     return () => clearTimeout(timer)
-     
-  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline])
+  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, myName, socket.roomCode])
+
+  /* The moment the partner finishes their part of a pass-the-booth session,
+     the strip develops right here. */
+  const handlePassSessionComplete = useCallback((data: PassSession) => {
+    if (data.status !== 'complete') return
+    finishStrip({
+      mode: 'couple',
+      nameA: data.nameA || 'Partner 1',
+      nameB: data.nameB || 'Partner 2',
+      photosA: data.photosA,
+      photosB: data.photosB,
+      caption: DEFAULT_CAPTION_COUPLE,
+      date: new Date(data.completedAt),
+      roomCode: data.code,
+    })
+  }, [])
 
   const handleNewRound = () => {
     setOwnPhotos([])
@@ -222,75 +313,67 @@ export default function BoothForTwoPage() {
   )
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-gradient-to-b from-rose-50 via-[#fffaf7] to-orange-50">
-      <FloatingHearts />
+    <BoothShell>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={view}
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={{ duration: 0.25, ease: 'easeOut' }}
+        >
+          {view === 'home' && (
+            <HomeView
+              defaultName={myName}
+              onPassStart={handlePassStart}
+              onOpenCode={(code) => router.push(`/booth/${code}`)}
+              onCreate={handleCreate}
+              onJoin={handleJoin}
+              onSolo={handleSolo}
+              onGallery={() => setView('gallery')}
+            />
+          )}
 
-      <header className="relative z-10">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-center gap-2 px-4 pt-5">
-          <HeartHandshake className="size-5 text-rose-600" aria-hidden />
-          <span className="font-display text-lg font-bold tracking-tight text-stone-900">
-            Booth for Two
-          </span>
-        </div>
-      </header>
+          {view === 'waiting' && socket.roomCode && (
+            <WaitingView code={socket.roomCode} connected={socket.connected} onExit={handleBoothExit} />
+          )}
 
-      <main className="relative z-10 mx-auto w-full max-w-5xl flex-1 px-4 pb-12 sm:px-6">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={view}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.25, ease: 'easeOut' }}
-          >
-            {view === 'home' && (
-              <HomeView
-                defaultName={myName}
-                onCreate={handleCreate}
-                onJoin={handleJoin}
-                onSolo={handleSolo}
-                onGallery={() => setView('gallery')}
-              />
-            )}
+          {view === 'booth' && (
+            <BoothView
+              key={round}
+              mode={mode}
+              myName={myName}
+              roomCode={socket.roomCode}
+              partnerName={socket.partnerName}
+              partnerOnline={socket.partnerOnline}
+              sessionRunning={socket.sessionRunning}
+              sessionGap={socket.sessionGap}
+              partnerPhotos={socket.partnerPhotos}
+              socket={boothSocketApi}
+              onComplete={handleBoothComplete}
+              onExit={handleBoothExit}
+            />
+          )}
 
-            {view === 'waiting' && socket.roomCode && (
-              <WaitingView code={socket.roomCode} connected={socket.connected} onExit={handleBoothExit} />
-            )}
+          {view === 'share' && passShare && (
+            <ShareView
+              code={passShare.code}
+              onSessionComplete={handlePassSessionComplete}
+              onExit={resetToHome}
+            />
+          )}
 
-            {view === 'booth' && (
-              <BoothView
-                key={round}
-                mode={mode}
-                myName={myName}
-                roomCode={socket.roomCode}
-                partnerName={socket.partnerName}
-                partnerOnline={socket.partnerOnline}
-                sessionRunning={socket.sessionRunning}
-                partnerPhotos={socket.partnerPhotos}
-                socket={boothSocketApi}
-                onComplete={handleBoothComplete}
-                onExit={handleBoothExit}
-              />
-            )}
+          {view === 'result' && stripCtx && (
+            <ResultView
+              ctx={stripCtx}
+              onNewRound={mode === 'couple' && socket.partnerOnline ? handleNewRound : undefined}
+              onExit={handleEndSession}
+            />
+          )}
 
-            {view === 'result' && stripCtx && (
-              <ResultView
-                ctx={stripCtx}
-                onNewRound={mode === 'couple' && socket.partnerOnline ? handleNewRound : undefined}
-                onExit={handleEndSession}
-              />
-            )}
-
-            {view === 'gallery' && <GalleryView onBack={resetToHome} />}
-          </motion.div>
-        </AnimatePresence>
-      </main>
-
-      <footer className="relative z-10 mt-auto border-t border-rose-100/70 bg-white/70 backdrop-blur">
-        <div className="mx-auto max-w-5xl px-4 py-4 text-center text-xs text-stone-500">
-          Booth for Two — made with love for the miles in between
-        </div>
-      </footer>
-    </div>
+          {view === 'gallery' && <GalleryView onBack={resetToHome} />}
+        </motion.div>
+      </AnimatePresence>
+    </BoothShell>
   )
 }
