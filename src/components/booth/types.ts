@@ -88,3 +88,65 @@ export interface CoupleData {
 export function filterCss(id: string): string {
   return FILTERS.find((f) => f.id === id)?.css ?? 'none'
 }
+
+/* ---------- card designs ---------- */
+
+/** The strip styles you can pick after the photos are taken */
+export type CardDesignId = 'classic' | 'loveletter' | 'midnight' | 'polaroid' | 'retro'
+
+export interface CardDesignDef {
+  id: CardDesignId
+  name: string
+  /** short hint shown in the picker */
+  hint: string
+  /** swatch colors used to draw the tiny strip preview in the picker */
+  swatch: {
+    paper: string
+    photo: string
+    accent: string
+    /** edge decoration color (sprocket holes / dots) — null hides the dots */
+    edge: string | null
+  }
+}
+
+export const CARD_DESIGNS: CardDesignDef[] = [
+  {
+    id: 'classic',
+    name: 'Classic',
+    hint: 'White film strip with sprocket holes',
+    swatch: { paper: '#ffffff', photo: '#e7e5e4', accent: '#e11d48', edge: '#f1e7e4' },
+  },
+  {
+    id: 'loveletter',
+    name: 'Love letter',
+    hint: 'Blush paper with a heart trim',
+    swatch: { paper: '#fff1f2', photo: '#fecdd3', accent: '#e11d48', edge: null },
+  },
+  {
+    id: 'midnight',
+    name: 'Midnight',
+    hint: 'After-dark film for late-night poses',
+    swatch: { paper: '#211d33', photo: '#4c4763', accent: '#fb7185', edge: '#3a3450' },
+  },
+  {
+    id: 'polaroid',
+    name: 'Polaroid',
+    hint: 'Cream paper with matted frames',
+    swatch: { paper: '#fbf3e2', photo: '#d6d3d1', accent: '#b45309', edge: null },
+  },
+  {
+    id: 'retro',
+    name: 'Retro',
+    hint: 'Seventies film in warm tones',
+    swatch: { paper: '#f8eed8', photo: '#dcc9a7', accent: '#c2410c', edge: '#e7c8a1' },
+  },
+]
+
+export const DEFAULT_CARD_DESIGN: CardDesignId = 'classic'
+
+export function isCardDesignId(value: string): value is CardDesignId {
+  return CARD_DESIGNS.some((design) => design.id === value)
+}
+
+/** The localStorage key remembering the last chosen card design */
+export const CARD_DESIGN_STORAGE_KEY = 'booth-card-design'

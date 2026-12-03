@@ -1,11 +1,65 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, Download, Heart, Loader2, RefreshCw } from 'lucide-react'
+import { Check, Download, Heart, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { renderStrip, stripToJpeg, stripToPng, downloadDataUrl } from './strip'
+import {
+  CARD_DESIGNS,
+  CARD_DESIGN_STORAGE_KEY,
+  DEFAULT_CARD_DESIGN,
+  isCardDesignId,
+  type CardDesignId,
+} from './types'
+
+/** Tiny CSS preview of one card design — a mini strip with the design's own paper. */
+function DesignSwatch({ design, active }: { design: (typeof CARD_DESIGNS)[number]; active: boolean }) {
+  return (
+    <span
+      className="relative flex w-10 flex-col gap-[3px] rounded-md border border-black/10 p-[3px] shadow-sm"
+      style={{ background: design.swatch.paper }}
+    >
+      {design.swatch.edge && (
+        <>
+          <span className="absolute inset-y-[5px] left-[2px] flex flex-col justify-between">
+            {[0, 1, 2, 3].map((dot) => (
+              <span
+                key={dot}
+                className="size-[3px] rounded-[1px]"
+                style={{ background: design.swatch.edge! }}
+              />
+            ))}
+          </span>
+          <span className="absolute inset-y-[5px] right-[2px] flex flex-col justify-between">
+            {[0, 1, 2, 3].map((dot) => (
+              <span
+                key={dot}
+                className="size-[3px] rounded-[1px]"
+                style={{ background: design.swatch.edge! }}
+              />
+            ))}
+          </span>
+        </>
+      )}
+      {[0, 1, 2].map((block) => (
+        <span
+          key={block}
+          className="mx-[6px] h-[13px] rounded-[2px]"
+          style={{
+            background: design.swatch.photo,
+            boxShadow: active ? 'inset 0 0 0 1px rgba(0,0,0,0.06)' : undefined,
+          }}
+        />
+      ))}
+      <span
+        className="mx-auto h-[3px] w-[22px] rounded-full"
+        style={{ background: design.swatch.accent }}
+      />
+    </span>
+  )
+}
 
 export interface StripContext {
   mode: 'solo' | 'couple'
@@ -26,41 +80,69 @@ interface ResultViewProps {
 
 export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
   const [caption, setCaption] = useState(ctx.caption)
+  const [designId, setDesignId] = useState<CardDesignId>(() => {
+    try {
+      const stored = localStorage.getItem(CARD_DESIGN_STORAGE_KEY)
+      if (stored && isCardDesignId(stored)) return stored
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_CARD_DESIGN
+  })
   const [stripUrl, setStripUrl] = useState<string | null>(null)
   const [rendering, setRendering] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const renderTokenRef = useRef(0)
+  const lastDesignRef = useRef<CardDesignId>(designId)
+
+  /* pick a card design — re-renders the strip live, remembered for next time */
+  const selectDesign = (id: CardDesignId) => {
+    if (id === designId) return
+    setDesignId(id)
+    setSaved(false)
+    try {
+      localStorage.setItem(CARD_DESIGN_STORAGE_KEY, id)
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     const token = ++renderTokenRef.current
     let alive = true
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const canvas = await renderStrip({ ...ctx, caption })
-          if (!alive || token !== renderTokenRef.current) return
-          canvasRef.current = canvas
-          setStripUrl(stripToPng(canvas))
-        } finally {
-          if (alive && token === renderTokenRef.current) setRendering(false)
-        }
-      })()
-    }, caption === ctx.caption ? 50 : 350)
+    // design switches feel instant; caption typing keeps its debounce
+    const designChanged = designId !== lastDesignRef.current
+    lastDesignRef.current = designId
+    const timer = setTimeout(
+      () => {
+        void (async () => {
+          try {
+            const canvas = await renderStrip({ ...ctx, caption, design: designId })
+            if (!alive || token !== renderTokenRef.current) return
+            canvasRef.current = canvas
+            setStripUrl(stripToPng(canvas))
+          } finally {
+            if (alive && token === renderTokenRef.current) setRendering(false)
+          }
+        })()
+      },
+      designChanged ? 40 : caption === ctx.caption ? 50 : 350,
+    )
     return () => {
       alive = false
       clearTimeout(timer)
     }
-     
-  }, [caption, ctx])
+
+  }, [caption, ctx, designId])
 
   useEffect(() => {
     if (caption !== ctx.caption) setSaved(false)
   }, [caption, ctx.caption])
 
   const safeRoom = ctx.roomCode || 'booth'
-  const fileName = `booth-${safeRoom}-${ctx.date.toISOString().slice(0, 10)}.png`
+  const fileName = `booth-${safeRoom}-${ctx.date.toISOString().slice(0, 10)}-${designId}.png`
 
   const handleDownload = () => {
     if (stripUrl) downloadDataUrl(stripUrl, fileName)
@@ -133,6 +215,47 @@ export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
         </div>
 
         <div className="mt-5 space-y-2">
+          <Label>Card design</Label>
+          <div
+            role="radiogroup"
+            aria-label="Card design"
+            className="flex flex-wrap gap-2"
+          >
+            {CARD_DESIGNS.map((design) => {
+              const active = designId === design.id
+              return (
+                <button
+                  key={design.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={design.hint}
+                  onClick={() => selectDesign(design.id)}
+                  className={`flex shrink-0 flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-all ${
+                    active
+                      ? 'border-rose-500 bg-rose-50 shadow-sm'
+                      : 'border-stone-200 bg-white hover:border-rose-300 hover:bg-rose-50/40'
+                  }`}
+                >
+                  <DesignSwatch design={design} active={active} />
+                  <span
+                    className={`text-[11px] font-medium leading-none ${
+                      active ? 'text-rose-700' : 'text-stone-500'
+                    }`}
+                  >
+                    {design.name}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="flex items-center gap-1 text-xs text-stone-400">
+            <Sparkles className="size-3 shrink-0" aria-hidden />
+            Tap a design — the strip updates live, and your download saves it exactly as shown.
+          </p>
+        </div>
+
+        <div className="mt-5 space-y-2">
           <Label htmlFor="strip-caption">Strip caption</Label>
           <Input
             id="strip-caption"
@@ -193,7 +316,8 @@ export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
         </div>
 
         <p className="mt-4 text-center text-xs text-stone-400">
-          Both of you see the exact same strip — it prints with the same caption on each phone.
+          The caption and card design print exactly as you see them — pick your favorite on
+          each copy.
         </p>
       </div>
     </div>
