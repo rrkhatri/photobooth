@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { persistImages } from '@/lib/storage'
 import { isLayoutOption } from '@/components/booth/types'
 
 // "Pass the booth" sessions: the creator finishes their poses, a share code
@@ -53,13 +54,17 @@ export async function POST(request: NextRequest) {
     // Retry on the (very unlikely) code collision
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
+        const code = generateCode()
+        // S3 mode uploads the photos under sessions/<code>/a-<i> and stores
+        // URLs; server mode keeps data URLs inline (existing workflow).
+        const storedPhotos = await persistImages(photos, `sessions/${code}`, 'a')
         const session = await db.boothSession.create({
           data: {
-            code: generateCode(),
+            code,
             gapSeconds,
             shotCount,
             nameA: name,
-            photosA: JSON.stringify(photos),
+            photosA: JSON.stringify(storedPhotos),
           },
         })
         return NextResponse.json({ code: session.code }, { status: 201 })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { persistImage } from '@/lib/storage'
 
 const SaveStripSchema = z.object({
   roomCode: z.string().trim().min(1).max(8),
@@ -22,6 +23,9 @@ export async function POST(request: NextRequest) {
       )
     }
     const { roomCode, mode, nameA, nameB, caption, image } = parsed.data
+    // S3 mode (AWS envs present) uploads the JPEG and stores its URL;
+    // server mode returns the data URL unchanged (existing workflow).
+    const storedImage = await persistImage(image, 'strips')
     const strip = await db.strip.create({
       data: {
         roomCode: roomCode.toUpperCase(),
@@ -29,7 +33,7 @@ export async function POST(request: NextRequest) {
         nameA,
         nameB: nameB ?? null,
         caption: caption ?? null,
-        image,
+        image: storedImage,
       },
     })
     return NextResponse.json({ id: strip.id }, { status: 201 })

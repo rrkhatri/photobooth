@@ -229,6 +229,12 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   if (cached) return Promise.resolve(cached)
   return new Promise((resolve, reject) => {
     const img = new Image()
+    // Photos can live on S3 (when the AWS envs are configured). Loading
+    // remote images with CORS keeps the compositor canvas untainted so
+    // exports (toDataURL / download) keep working — the bucket must allow
+    // GET requests from this app's origin, see DEPLOYMENT.md. Data URLs
+    // never touch the network and don't need it.
+    if (/^https?:\/\//i.test(src)) img.crossOrigin = 'anonymous'
     img.onload = () => {
       imageCache.set(src, img)
       resolve(img)

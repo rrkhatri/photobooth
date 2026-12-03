@@ -54,16 +54,24 @@ export function useBoothSocket() {
 
   const ensureSocket = useCallback(() => {
     if (socketRef.current) return socketRef.current
-    // Never use a PORT in the URL, always use XTransformPort (see Caddyfile)
-    // DO NOT change the path, it is used by Caddy to forward the request to the correct port
-    const socket = io('/?XTransformPort=3003', {
-      transports: ['websocket', 'polling'],
-      forceNew: true,
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-      timeout: 10000,
-    })
+    // On this project's preview host, the relay service is reached
+    // same-origin through Caddy using the XTransformPort query param
+    // (never a port in the URL — see Caddyfile; do not change the path,
+    // Caddy uses it to forward to the right port).
+    // On other deployments, set NEXT_PUBLIC_BOOTH_SERVICE_URL to the relay
+    // service's public base URL, e.g. https://booth-ws.example.com
+    const serviceUrl = process.env.NEXT_PUBLIC_BOOTH_SERVICE_URL ?? ''
+    const socket = io(
+      serviceUrl ? `${serviceUrl.replace(/\/+$/, '')}/` : '/?XTransformPort=3003',
+      {
+        transports: ['websocket', 'polling'],
+        forceNew: true,
+        reconnection: true,
+        reconnectionAttempts: 5,
+        reconnectionDelay: 1000,
+        timeout: 10000,
+      },
+    )
     socketRef.current = socket
 
     socket.on('connect', () => setConnected(true))

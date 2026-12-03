@@ -5,19 +5,21 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "mysql"
   url      = env("DATABASE_URL")
 }
 
-// A finished photobooth strip (composited image) saved to the shared gallery
+// A finished photobooth strip (composited image) saved to the shared gallery.
+// `image` holds either the composited JPEG as a data URL (server storage) or
+// an https URL (when S3 storage is configured via AWS env vars).
 model Strip {
   id        String   @id @default(cuid())
-  roomCode  String   // booth room code, e.g. "LOVE"
-  mode      String   // "couple" | "solo"
-  nameA     String   // creator / left column name
-  nameB     String?  // joiner / right column name (couple mode)
-  caption   String?  // custom caption printed at the bottom of the strip
-  image     String   // composited strip as a data URL
+  roomCode  String   @db.VarChar(16) // booth room code, e.g. "LOVE"
+  mode      String   @db.VarChar(16) // "couple" | "solo"
+  nameA     String   @db.VarChar(48) // creator / left column name
+  nameB     String?  @db.VarChar(48) // joiner / right column name (couple mode)
+  caption   String?  @db.VarChar(120) // custom caption printed at the bottom of the strip
+  image     String   @db.LongText // composited strip: data URL or S3 https URL
   createdAt DateTime @default(now())
 
   @@index([createdAt])
@@ -28,13 +30,13 @@ model Strip {
 // they like. The strip is composited once both sides are done.
 model BoothSession {
   id         String   @id @default(cuid())
-  code       String   @unique // 4-char share code, e.g. "K7QP"
+  code       String   @unique @db.VarChar(16) // 4-char share code, e.g. "K7QP"
   gapSeconds Int      @default(5) // seconds between shots the creator chose
   shotCount  Int      @default(4) // photos per strip the creator picked: 2, 4, 6 or 8
-  nameA      String   // partner A (creator) display name
-  photosA    String   // JSON string[] of photo data URLs
-  nameB      String?  // partner B display name
-  photosB    String?  // JSON string[] of photo data URLs
+  nameA      String   @db.VarChar(48) // partner A (creator) display name
+  photosA    String   @db.LongText // JSON string[] of photo data URLs or S3 https URLs
+  nameB      String?  @db.VarChar(48) // partner B display name
+  photosB    String?  @db.LongText // JSON string[] of photo data URLs or S3 https URLs
   doneB      Boolean  @default(false) // true once both sides are complete
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

@@ -53,9 +53,6 @@ cd "$BUILD_DIR" || exit 1
 
 ls -lah
 
-DEFAULT_PACKAGED_DB_PATH="/app/db/custom.db"
-DEFAULT_PACKAGED_DATABASE_URL="file:$DEFAULT_PACKAGED_DB_PATH"
-
 # Python 依赖在构建阶段安装进部署产物，不复用 Sandbox 的 /home/z/.venv。
 # Next.js 及其启动的子进程都会继承这组路径。
 if [ -d "/app/python-runtime/site-packages" ]; then
@@ -75,18 +72,34 @@ if [ -f "./next-service-dist/server.js" ]; then
     export NODE_ENV=production
     export PORT="${PORT:-3000}"
     export HOSTNAME="${HOSTNAME:-0.0.0.0}"
-    export DATABASE_URL="${DATABASE_URL:-$DEFAULT_PACKAGED_DATABASE_URL}"
 
-    if [ "$DATABASE_URL" = "$DEFAULT_PACKAGED_DATABASE_URL" ]; then
-        if [ ! -f "$DEFAULT_PACKAGED_DB_PATH" ]; then
-            echo "❌ 未找到打包后的数据库文件 $DEFAULT_PACKAGED_DB_PATH"
-            echo "   为避免生产环境启动到空数据库，启动已终止"
+    # Prisma schema 使用 MySQL（provider "mysql"）——必须提供可达的
+    # MySQL 连接串，数据库文件不再打包。首次部署前先应用表结构：
+    #   bun run db:push            （简单部署）
+    #   bunx prisma migrate deploy （使用 prisma/migrations）
+    if [ -z "${DATABASE_URL:-}" ]; then
+        echo "❌ DATABASE_URL 未设置"
+        echo "   应用使用 MySQL 数据库，请设置 DATABASE_URL，例如："
+        echo "   mysql://user:password@host:3306/booth_for_two"
+        echo "   并先通过 bun run db:push 或 prisma migrate deploy 应用表结构"
+        exit 1
+    fi
+
+    case "$DATABASE_URL" in
+        mysql://*)
+            echo "🗄️  使用外部 MySQL 数据库 (DATABASE_URL)"
+            ;;
+        *)
+            echo "❌ DATABASE_URL 必须以 mysql:// 开头（Prisma schema 使用 MySQL）"
             exit 1
-        fi
+            ;;
+    esac
 
-        echo "🗄️  当前使用打包数据库: $DEFAULT_PACKAGED_DB_PATH"
+    # 照片存储模式：AWS 相关环境变量齐全时走 S3，否则存数据库
+    if [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] && [ -n "${S3_BUCKET:-}" ]; then
+        echo "📷 照片存储: S3 存储桶 ${S3_BUCKET}"
     else
-        echo "🗄️  当前使用外部指定数据库: $DATABASE_URL"
+        echo "📷 照片存储: 数据库内联（未配置 AWS 环境变量）"
     fi
     
     # 后台启动 Next.js

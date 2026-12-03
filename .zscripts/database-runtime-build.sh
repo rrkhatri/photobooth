@@ -4,6 +4,29 @@ set -euo pipefail
 
 PROJECT_DIR="${PROJECT_DIR:-/home/z/my-project}"
 BUILD_DIR="${BUILD_DIR:?BUILD_DIR is required}"
+
+# Detect the Prisma datasource provider from the schema.
+PROVIDER="$(grep -oE 'provider[[:space:]]*=[[:space:]]*"[^"]+"' "$PROJECT_DIR/prisma/schema.prisma" \
+        | head -1 | grep -oE '"[^"]+"' | tr -d '"')"
+
+if [ "$PROVIDER" = "mysql" ]; then
+        # MySQL deployments need a reachable MySQL server via DATABASE_URL —
+        # a database file can no longer be packaged. Ship the schema and
+        # migrations so the deployment environment can run
+        # `bunx prisma migrate deploy` (or `bun run db:push`) if it chooses to.
+        echo "🗄️  Prisma provider is mysql — skipping packaged SQLite database."
+        echo "    The deployment must set DATABASE_URL (mysql://…) to a reachable"
+        echo "    MySQL server and apply the schema (db:push / migrate deploy)."
+        mkdir -p "$BUILD_DIR/prisma"
+        cp "$PROJECT_DIR/prisma/schema.prisma" "$BUILD_DIR/prisma/"
+        if [ -d "$PROJECT_DIR/prisma/migrations" ]; then
+                echo "🗄️  Copying prisma/migrations into the build artifact..."
+                cp -r "$PROJECT_DIR/prisma/migrations" "$BUILD_DIR/prisma/"
+        fi
+        echo "✅ Prisma schema prepared for MySQL deployment"
+        exit 0
+fi
+
 SOURCE_DB_DIR="$PROJECT_DIR/db"
 SOURCE_DB_PATH="$SOURCE_DB_DIR/custom.db"
 TARGET_DB_DIR="$BUILD_DIR/db"

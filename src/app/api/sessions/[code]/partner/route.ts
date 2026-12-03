@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { persistImages } from '@/lib/storage'
 
 // The partner completes their part of a "pass the booth" session here.
 // Once this lands, both sides are done and the strip can be composited.
@@ -63,11 +64,15 @@ export async function POST(
       )
     }
 
+    // S3 mode uploads the photos under sessions/<code>/b-<i> and stores
+    // URLs; server mode keeps data URLs inline (existing workflow).
+    const storedPhotos = await persistImages(parsed.data.photos, `sessions/${code}`, 'b')
+
     await db.boothSession.update({
       where: { code },
       data: {
         nameB: parsed.data.name,
-        photosB: JSON.stringify(parsed.data.photos),
+        photosB: JSON.stringify(storedPhotos),
         doneB: true,
       },
     })
