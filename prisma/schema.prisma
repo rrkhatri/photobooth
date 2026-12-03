@@ -1,0 +1,24 @@
+// Booth for Two — photobooth for long-distance couples
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// A finished photobooth strip (composited image) saved to the shared gallery
+model Strip {
+  id        String   @id @default(cuid())
+  roomCode  String   // booth room code, e.g. "LOVE"
+  mode      String   // "couple" | "solo"
+  nameA     String   // creator / left column name
+  nameB     String?  // joiner / right column name (couple mode)
+  caption   String?  // custom caption printed at the bottom of the strip
+  image     String   // composited strip as a data URL
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
