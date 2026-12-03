@@ -126,13 +126,7 @@ export function BoothView({
   const lastFrameAtRef = useRef(0)
 
   const [cameraState, setCameraState] = useState<CameraState>('requesting')
-  const [demoMode, setDemoMode] = useState(() => {
-    try {
-      return localStorage.getItem('booth-demo-mode') === '1'
-    } catch {
-      return false
-    }
-  })
+  const [demoMode, setDemoMode] = useState(false)
   const toggleDemoMode = (value: boolean) => {
     setDemoMode(value)
     try {
@@ -142,20 +136,8 @@ export function BoothView({
     }
   }
   const [retryToken, setRetryToken] = useState(0)
-  const [filterId, setFilterId] = useState(() => {
-    try {
-      const stored = localStorage.getItem(FILTER_STORAGE_KEY)
-      if (stored && FILTERS.some((f) => f.id === stored)) return stored
-    } catch {
-      /* ignore */
-    }
-    return 'original'
-  })
-  const [filterIntensity, setFilterIntensity] = useState(() => {
-    const stored = readStoredNumber(FILTER_INTENSITY_STORAGE_KEY)
-    if (stored !== null) return Math.min(MAX_FILTER_INTENSITY, Math.max(0, stored))
-    return DEFAULT_FILTER_INTENSITY
-  })
+  const [filterId, setFilterId] = useState('original')
+  const [filterIntensity, setFilterIntensity] = useState(DEFAULT_FILTER_INTENSITY)
   const [phase, setPhase] = useState<Phase>('idle')
   const [countdown, setCountdown] = useState<number | null>(null)
   const [activePrompt, setActivePrompt] = useState<string | null>(null)
@@ -168,21 +150,40 @@ export function BoothView({
   const [pipLive, setPipLive] = useState(false)
   /* Seconds between shots — configured before the capturing starts.
      Prefilled from the session (pass mode) or the last used value, default 5s. */
-  const [gapSeconds, setGapSeconds] = useState(() => {
-    if (initialGap) return clampGapSeconds(initialGap)
-    const stored = readStoredNumber(GAP_STORAGE_KEY)
-    if (stored !== null) return clampGapSeconds(stored)
-    return DEFAULT_GAP_SECONDS
-  })
+  const [gapSeconds, setGapSeconds] = useState(() =>
+    initialGap ? clampGapSeconds(initialGap) : DEFAULT_GAP_SECONDS,
+  )
   /* Photos per strip: 2, 4, 6 or 8. In pass mode the layout is locked to
      whatever the creator picked; otherwise it's a free choice, remembered
      from the last session, defaulting to the classic 4. */
-  const [shots, setShots] = useState<LayoutOption>(() => {
-    if (lockedShotCount && isLayoutOption(lockedShotCount)) return lockedShotCount
-    const stored = readStoredNumber(SHOT_COUNT_STORAGE_KEY)
-    if (stored !== null) return clampShotCount(stored)
-    return DEFAULT_SHOT_COUNT
-  })
+  const [shots, setShots] = useState<LayoutOption>(() =>
+    lockedShotCount && isLayoutOption(lockedShotCount) ? lockedShotCount : DEFAULT_SHOT_COUNT,
+  )
+
+  /* Restore the last-used demo/filter/pace/layout settings after mount —
+     reading localStorage during render makes server HTML and client HTML
+     disagree (hydration mismatch). Runs long before a session can start. */
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('booth-demo-mode') === '1') setDemoMode(true)
+      const storedFilter = localStorage.getItem(FILTER_STORAGE_KEY)
+      if (storedFilter && FILTERS.some((f) => f.id === storedFilter)) setFilterId(storedFilter)
+    } catch {
+      /* private mode etc. — not important */
+    }
+    const storedIntensity = readStoredNumber(FILTER_INTENSITY_STORAGE_KEY)
+    if (storedIntensity !== null) {
+      setFilterIntensity(Math.min(MAX_FILTER_INTENSITY, Math.max(0, storedIntensity)))
+    }
+    if (!initialGap) {
+      const stored = readStoredNumber(GAP_STORAGE_KEY)
+      if (stored !== null) setGapSeconds(clampGapSeconds(stored))
+    }
+    if (!(lockedShotCount && isLayoutOption(lockedShotCount))) {
+      const stored = readStoredNumber(SHOT_COUNT_STORAGE_KEY)
+      if (stored !== null) setShots(clampShotCount(stored))
+    }
+  }, [initialGap, lockedShotCount])
 
   filterIdRef.current = filterId
   filterIntensityRef.current = filterIntensity

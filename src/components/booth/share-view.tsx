@@ -28,14 +28,12 @@ export function ShareView({
   onContinueAsPartner,
   onExit,
 }: ShareViewProps) {
-  const [link, setLink] = useState(() =>
-    typeof window === 'undefined' ? '' : `${window.location.origin}/booth/${code}`,
-  )
+  /* link + Web Share support are resolved after mount — reading window/navigator
+     during render makes server HTML and client HTML disagree (hydration mismatch) */
+  const [link, setLink] = useState('')
   const [copiedCode, setCopiedCode] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
-  const [canShare, setCanShare] = useState(
-    () => typeof navigator !== 'undefined' && typeof navigator.share === 'function',
-  )
+  const [canShare, setCanShare] = useState(false)
   const completeRef = useRef(false)
   const onSessionCompleteRef = useRef(onSessionComplete)
   useEffect(() => {
@@ -45,6 +43,10 @@ export function ShareView({
   useEffect(() => {
     setLink(`${window.location.origin}/booth/${code}`)
   }, [code])
+
+  useEffect(() => {
+    setCanShare(typeof navigator.share === 'function')
+  }, [])
 
   /* poll for the partner's part — the strip develops the second they finish */
   useEffect(() => {

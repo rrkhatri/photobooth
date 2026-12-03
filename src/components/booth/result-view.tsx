@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, Download, Heart, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { Download, Heart, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { renderStrip, stripToJpeg, stripToPng, downloadDataUrl } from './strip'
+import { renderStrip, stripToPng, downloadDataUrl } from './strip'
 import {
   CARD_DESIGNS,
   CARD_DESIGN_STORAGE_KEY,
@@ -80,28 +80,28 @@ interface ResultViewProps {
 
 export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
   const [caption, setCaption] = useState(ctx.caption)
-  const [designId, setDesignId] = useState<CardDesignId>(() => {
-    try {
-      const stored = localStorage.getItem(CARD_DESIGN_STORAGE_KEY)
-      if (stored && isCardDesignId(stored)) return stored
-    } catch {
-      /* ignore */
-    }
-    return DEFAULT_CARD_DESIGN
-  })
+  const [designId, setDesignId] = useState<CardDesignId>(DEFAULT_CARD_DESIGN)
   const [stripUrl, setStripUrl] = useState<string | null>(null)
   const [rendering, setRendering] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const renderTokenRef = useRef(0)
   const lastDesignRef = useRef<CardDesignId>(designId)
+
+  /* restore the last chosen card design after mount — reading localStorage
+     during render would make server and client HTML disagree */
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(CARD_DESIGN_STORAGE_KEY)
+      if (stored && isCardDesignId(stored)) setDesignId(stored)
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   /* pick a card design — re-renders the strip live, remembered for next time */
   const selectDesign = (id: CardDesignId) => {
     if (id === designId) return
     setDesignId(id)
-    setSaved(false)
     try {
       localStorage.setItem(CARD_DESIGN_STORAGE_KEY, id)
     } catch {
@@ -137,41 +137,11 @@ export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
 
   }, [caption, ctx, designId])
 
-  useEffect(() => {
-    if (caption !== ctx.caption) setSaved(false)
-  }, [caption, ctx.caption])
-
   const safeRoom = ctx.roomCode || 'booth'
   const fileName = `booth-${safeRoom}-${ctx.date.toISOString().slice(0, 10)}-${designId}.png`
 
   const handleDownload = () => {
     if (stripUrl) downloadDataUrl(stripUrl, fileName)
-  }
-
-  const handleSave = async () => {
-    const canvas = canvasRef.current
-    if (!canvas || saving) return
-    setSaving(true)
-    try {
-      const response = await fetch('/api/strips', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roomCode: safeRoom,
-          mode: ctx.mode,
-          nameA: ctx.nameA || 'Me',
-          nameB: ctx.mode === 'couple' ? ctx.nameB : null,
-          caption,
-          image: stripToJpeg(canvas),
-        }),
-      })
-      if (!response.ok) throw new Error(`save failed: ${response.status}`)
-      setSaved(true)
-    } catch {
-      setSaved(false)
-    } finally {
-      setSaving(false)
-    }
   }
 
   const names =
@@ -278,27 +248,6 @@ export function ResultView({ ctx, onNewRound, onExit }: ResultViewProps) {
           >
             <Download className="size-4" aria-hidden />
             Download strip
-          </Button>
-          <Button
-            onClick={() => void handleSave()}
-            disabled={!canvasRef.current || saving || saved}
-            className={`w-full justify-center gap-2 ${
-              saved ? 'bg-emerald-600 hover:bg-emerald-600' : 'bg-rose-600 hover:bg-rose-700'
-            }`}
-          >
-            {saving ? (
-              <>
-                <Loader2 className="size-4 animate-spin" aria-hidden /> Saving…
-              </>
-            ) : saved ? (
-              <>
-                <Check className="size-4" aria-hidden /> Saved to your gallery
-              </>
-            ) : (
-              <>
-                <Heart className="size-4" aria-hidden /> Save to our gallery
-              </>
-            )}
           </Button>
           {onNewRound && (
             <Button
