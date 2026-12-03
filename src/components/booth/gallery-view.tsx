@@ -12,7 +12,8 @@ interface StripRow {
   nameA: string
   nameB: string | null
   caption: string | null
-  image: string
+  /** authenticated photo URL, legacy inline value, or null once expired */
+  image: string | null
   createdAt: string
 }
 
@@ -99,13 +100,21 @@ export function GalleryView({ onBack }: GalleryViewProps) {
               className="flex flex-col overflow-hidden rounded-2xl border border-rose-100 bg-white p-3 shadow-sm transition-shadow hover:shadow-lg hover:shadow-rose-100"
             >
               <div className="flex justify-center">
-                { }
-                <img
-                  src={strip.image}
-                  alt={`Photobooth strip of ${strip.nameA}${strip.nameB ? ` and ${strip.nameB}` : ''}`}
-                  loading="lazy"
-                  className="max-h-[430px] rounded-lg object-contain"
-                />
+                {strip.image ? (
+                  <img
+                    src={strip.image}
+                    alt={`Photobooth strip of ${strip.nameA}${strip.nameB ? ` and ${strip.nameB}` : ''}`}
+                    loading="lazy"
+                    className="max-h-[430px] rounded-lg object-contain"
+                  />
+                ) : (
+                  <div className="flex aspect-[520/1600] w-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-stone-200 bg-stone-50 text-center">
+                    <Heart className="size-6 text-stone-300" aria-hidden />
+                    <p className="px-3 text-[11px] leading-snug text-stone-400">
+                      This strip&apos;s photo has expired
+                    </p>
+                  </div>
+                )}
               </div>
               <figcaption className="mt-3">
                 <div className="flex items-center justify-between gap-2">
@@ -137,10 +146,17 @@ export function GalleryView({ onBack }: GalleryViewProps) {
                     · booth {strip.roomCode}
                   </p>
                   <a
-                    href={strip.image}
-                    download={`booth-${strip.roomCode}-${strip.id.slice(0, 6)}.jpg`}
+                    href={strip.image ? `${strip.image}?download=1` : undefined}
+                    aria-hidden={!strip.image}
+                    aria-disabled={!strip.image}
+                    tabIndex={strip.image ? 0 : -1}
+                    onClick={(event) => !strip.image && event.preventDefault()}
                     aria-label="Download this strip"
-                    className="flex size-8 items-center justify-center rounded-lg text-stone-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                    className={`flex size-8 items-center justify-center rounded-lg transition-colors ${
+                      strip.image
+                        ? 'text-stone-400 hover:bg-rose-50 hover:text-rose-600'
+                        : 'pointer-events-none text-stone-200'
+                    }`}
                   >
                     <Download className="size-4" aria-hidden />
                   </a>

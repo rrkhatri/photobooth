@@ -12,13 +12,38 @@ interface HomeViewProps {
   onPassStart: (name: string) => void
   onOpenCode: (code: string) => void
   onCreate: (name: string) => Promise<void>
-  onJoin: (code: string, name: string) => Promise<void>
+  onJoin: (code: string, name: string, token: string) => Promise<void>
   onSolo: () => void
   onGallery: () => void
 }
 
 type Panel = 'pass' | 'live' | null
 type LivePanel = 'create' | 'join' | null
+
+/** Parse a live-booth invite: a full link (…/?booth=CODE&t=TOKEN), a compact
+ *  `CODE-TOKEN` pair, or a bare code (which cannot join on its own). */
+function parseInvite(raw: string): { code: string; token: string | null } | null {
+  const value = raw.trim()
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    const booth = url.searchParams.get('booth')
+    const token = url.searchParams.get('t')
+    if (booth) {
+      return {
+        code: booth.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8),
+        token: token ?? null,
+      }
+    }
+  } catch {
+    /* not a URL — try the compact form */
+  }
+  const compact = /^([A-Za-z0-9]{4})-([A-Za-z0-9_-]+)$/.exec(value.replace(/\s+/g, ''))
+  if (compact) return { code: compact[1]!.toUpperCase(), token: compact[2]! }
+  const bare = value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (/^[A-Z0-9]{4}$/.test(bare)) return { code: bare, token: null }
+  return null
+}
 
 const STEPS = [
   { title: 'Pick your layout, take your poses', detail: '2, 4, 6 or 8 shots — 4 by default' },
@@ -38,7 +63,7 @@ export function HomeView({
   const [panel, setPanel] = useState<Panel>(null)
   const [livePanel, setLivePanel] = useState<LivePanel>(null)
   const [name, setName] = useState('')
-  const [code, setCode] = useState('')
+  const [invite, setInvite] = useState('')
   const [openCode, setOpenCode] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -54,6 +79,23 @@ export function HomeView({
       }
     } catch {
       /* private mode etc. — not important */
+    }
+  }, [])
+
+  /* An invite link (?booth=CODE&t=TOKEN) opens the join panel, prefilled —
+     reading window during render would cause a hydration mismatch. */
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const booth = params.get('booth')
+      const token = params.get('t')
+      if (booth && token) {
+        setInvite(`${booth.toUpperCase()}-${token}`)
+        setPanel('live')
+        setLivePanel('join')
+      }
+    } catch {
+      /* ignore */
     }
   }, [])
 
@@ -89,11 +131,12 @@ export function HomeView({
   }
 
   const handleJoin = async () => {
-    if (!name.trim() || code.trim().length < 4 || busy) return
+    const parsedInvite = parseInvite(invite)
+    if (!name.trim() || !parsedInvite || !parsedInvite.token || busy) return
     setBusy(true)
     rememberName(name.trim())
     try {
-      await onJoin(code.trim().toUpperCase(), name.trim())
+      await onJoin(parsedInvite.code, name.trim(), parsedInvite.token)
     } finally {
       setBusy(false)
     }
@@ -295,42 +338,40 @@ export function HomeView({
                         )}
                       </Button>
                       <p className="text-center text-xs text-stone-500">
-                        You will get a 4-letter code to share with your partner.
+                        You will get an invite link to send to your partner —
+                        it opens the booth on their side right away.
                       </p>
                     </div>
                   )}
                   {livePanel === 'join' && (
                     <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label htmlFor="booth-code">Booth code</Label>
-                          <Input
-                            id="booth-code"
-                            value={code}
-                            onChange={(event) =>
-                              setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-                            }
-                            placeholder="ABCD"
-                            maxLength={4}
-                            className="text-center font-mono text-lg font-semibold tracking-[0.35em]"
-                            inputMode="text"
-                            autoCapitalize="characters"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="join-name">Your name</Label>
-                          <Input
-                            id="join-name"
-                            value={name}
-                            onChange={(event) => setName(event.target.value)}
-                            placeholder="Your name"
-                            maxLength={24}
-                          />
-                        </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="booth-invite">Invite link from your partner</Label>
+                        <Input
+                          id="booth-invite"
+                          value={invite}
+                          onChange={(event) => setInvite(event.target.value)}
+                          placeholder="Paste the invite link they sent"
+                          onKeyDown={(event) => event.key === 'Enter' && void handleJoin()}
+                        />
+                        <p className="text-xs text-stone-400">
+                          The link looks like <span className="font-mono">…/?booth=ABCD&amp;t=…</span> — the
+                          code alone can&apos;t open a booth, so ask for the full link.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="join-name">Your name</Label>
+                        <Input
+                          id="join-name"
+                          value={name}
+                          onChange={(event) => setName(event.target.value)}
+                          placeholder="Your name"
+                          maxLength={24}
+                        />
                       </div>
                       <Button
                         onClick={() => void handleJoin()}
-                        disabled={!name.trim() || code.trim().length < 4 || busy}
+                        disabled={!name.trim() || !parseInvite(invite)?.token || busy}
                         className="w-full bg-rose-600 hover:bg-rose-700"
                       >
                         {busy ? (

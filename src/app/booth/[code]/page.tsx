@@ -12,6 +12,7 @@ import { BoothShell } from '@/components/booth/booth-shell'
 import { BoothView, type BoothSocketApi } from '@/components/booth/booth-view'
 import { ShareView } from '@/components/booth/share-view'
 import { ResultView, type StripContext } from '@/components/booth/result-view'
+import { confirmSessionReady } from '@/components/booth/ack'
 import {
   DEFAULT_CAPTION_COUPLE,
   passMarkerKey,
@@ -27,6 +28,7 @@ type PagePhase =
   | 'submitting'
   | 'submit-failed'
   | 'result'
+  | 'expired'
   | 'notfound'
   | 'error'
 
@@ -159,6 +161,11 @@ export default function BoothSessionPage() {
         if (data.status === 'complete') {
           setCtx(buildStripContext(data))
           setPhase('result')
+          // this device now holds the finished strip — confirm readiness
+          // (idempotent; the expiry countdown starts once both devices did)
+          confirmSessionReady(code, creatorRef.current ? 'a' : 'b')
+        } else if (data.status === 'expired') {
+          setPhase('expired')
         } else {
           // creators land on the share view, everyone else takes the partner part
           setPhase(creatorRef.current ? 'share' : 'join')
@@ -223,6 +230,12 @@ export default function BoothSessionPage() {
           setSession(data)
           setCtx(buildStripContext(data))
           setPhase('result')
+          // the partner's device now holds the finished strip
+          confirmSessionReady(code, 'b')
+          return
+        }
+        if (data.status === 'expired') {
+          setPhase('expired')
           return
         }
         throw new Error('session not complete')
@@ -439,11 +452,35 @@ export default function BoothSessionPage() {
                   setSession(data)
                   setCtx(buildStripContext(data))
                   setPhase('result')
+                  // the creator's device now holds the finished strip
+                  confirmSessionReady(code, 'a')
+                } else if (data.status === 'expired') {
+                  setPhase('expired')
                 }
               }}
               onContinueAsPartner={() => setPhase('join')}
               onExit={goHome}
             />
+          )}
+
+          {phase === 'expired' && (
+            <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-16 text-center">
+              <span className="flex size-16 items-center justify-center rounded-3xl bg-stone-100 text-stone-400">
+                <HeartHandshake className="size-8" aria-hidden />
+              </span>
+              <h1 className="font-display text-2xl font-bold text-stone-900">
+                This booth&apos;s photos have expired
+              </h1>
+              <p className="max-w-sm text-sm text-stone-500">
+                The strip was here — after both of you saw it, the photos were
+                automatically removed, just the memory of the booth remains.
+                Start a new one any time.
+              </p>
+              <Button onClick={goHome} className="bg-rose-600 hover:bg-rose-700">
+                <HeartHandshake className="size-4" aria-hidden />
+                Back to home
+              </Button>
+            </div>
           )}
 
           {phase === 'result' && ctx && (

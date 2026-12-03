@@ -63,3 +63,9 @@ server.log
 /db/*.db
 /db/*.sqlite-backup
 !db/.gitkeep
+# photo storage (local mode) — user data, never commit
+/storage/
+# local dev database runtime (MariaDB bintar + data)
+/mysql-runtime/
+/mysql-data/
+/tool-results/

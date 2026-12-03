@@ -7,6 +7,8 @@ import { clampGapSeconds, clampShotCount, type CoupleData } from './types'
 export interface CreateRoomResult {
   ok: boolean
   roomCode?: string
+  /** secret join capability — share it as part of the invite link */
+  joinToken?: string
   error?: string
 }
 
@@ -41,6 +43,7 @@ export function useBoothSocket() {
   const intentionalLeave = useRef(false)
   const [connected, setConnected] = useState(false)
   const [roomCode, setRoomCode] = useState<string | null>(null)
+  const [joinToken, setJoinToken] = useState<string | null>(null)
   const [partnerName, setPartnerName] = useState<string | null>(null)
   const [partnerOnline, setPartnerOnline] = useState(false)
   const [sessionRunning, setSessionRunning] = useState(false)
@@ -162,7 +165,10 @@ export function useBoothSocket() {
         }
       }).then((res) => {
         const result = res as CreateRoomResult
-        if (result.ok && result.roomCode) setRoomCode(result.roomCode)
+        if (result.ok && result.roomCode) {
+          setRoomCode(result.roomCode)
+          setJoinToken(result.joinToken ?? null)
+        }
         return result
       })
     },
@@ -170,10 +176,10 @@ export function useBoothSocket() {
   )
 
   const joinRoom = useCallback(
-    (code: string, name: string): Promise<JoinRoomResult> => {
+    (code: string, name: string, token: string): Promise<JoinRoomResult> => {
       const socket = ensureSocket()
       return withAckTimeout((done) => {
-        const send = () => socket.emit('room:join', { code, name }, done)
+        const send = () => socket.emit('room:join', { code, name, token }, done)
         if (socket.connected) {
           send()
         } else {
@@ -224,6 +230,7 @@ export function useBoothSocket() {
     socketRef.current = null
     setConnected(false)
     setRoomCode(null)
+    setJoinToken(null)
     setPartnerName(null)
     setPartnerOnline(false)
     setSessionRunning(false)
@@ -244,6 +251,7 @@ export function useBoothSocket() {
   return {
     connected,
     roomCode,
+    joinToken,
     partnerName,
     partnerOnline,
     sessionRunning,

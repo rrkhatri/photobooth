@@ -85,6 +85,7 @@ async function main() {
   console.log(`Migrated ${strips.length} strips`)
 
   for (const s of sessions) {
+    const createdAt = toDate(s.createdAt)
     await prisma.boothSession.create({
       data: {
         id: s.id,
@@ -96,12 +97,18 @@ async function main() {
         nameB: s.nameB ?? null,
         photosB: s.photosB ?? null,
         doneB: Boolean(s.doneB),
-        createdAt: toDate(s.createdAt),
+        // hard expiry is NOT NULL now — arm it from the original creation time
+        hardExpiresAt: new Date(createdAt.getTime() + 24 * 3_600_000),
+        createdAt,
         updatedAt: toDate(s.updatedAt),
       },
     })
   }
   console.log(`Migrated ${sessions.length} booth sessions`)
+  console.log(
+    'Note: sessions keep their legacy inline photos in the deprecated columns —\n' +
+      'run scripts/migrate-inline-photos.ts afterwards to move them to file storage.',
+  )
 
   const check = {
     strips: await prisma.strip.count(),

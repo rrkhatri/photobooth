@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useToast } from '@/hooks/use-toast'
@@ -12,6 +12,7 @@ import { BoothView } from '@/components/booth/booth-view'
 import { ResultView, type StripContext } from '@/components/booth/result-view'
 import { GalleryView } from '@/components/booth/gallery-view'
 import { ShareView } from '@/components/booth/share-view'
+import { confirmSessionReady } from '@/components/booth/ack'
 import {
   DEFAULT_CAPTION_COUPLE,
   DEFAULT_CAPTION_SOLO,
@@ -125,9 +126,9 @@ export default function BoothForTwoPage() {
     }
   }
 
-  const handleJoin = async (code: string, name: string) => {
+  const handleJoin = async (code: string, name: string, token: string) => {
     setMyName(name)
-    const result = await socket.joinRoom(code, name)
+    const result = await socket.joinRoom(code, name, token)
     if (result.ok) {
       setMode('couple')
       setView('booth')
@@ -263,9 +264,20 @@ export default function BoothForTwoPage() {
   }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, ownShots, myName, socket.roomCode])
 
   /* The moment the partner finishes their part of a pass-the-booth session,
-     the strip develops right here. */
-  const handlePassSessionComplete = useCallback((data: PassSession) => {
+     the strip develops right here. Confirming readiness (once both devices
+     have the strip) starts the server-side expiry countdown. */
+  function handlePassSessionComplete(data: PassSession) {
+    if (data.status === 'expired') {
+      toast({
+        title: 'This booth has expired',
+        description: 'The photos were removed a while after both of you saw the strip.',
+        variant: 'destructive',
+      })
+      resetToHome()
+      return
+    }
     if (data.status !== 'complete') return
+    confirmSessionReady(data.code, 'a')
     finishStrip({
       mode: 'couple',
       nameA: data.nameA || 'Partner 1',
@@ -276,7 +288,7 @@ export default function BoothForTwoPage() {
       date: new Date(data.completedAt),
       roomCode: data.code,
     })
-  }, [])
+  }
 
   const handleNewRound = () => {
     setOwnPhotos([])
@@ -338,7 +350,12 @@ export default function BoothForTwoPage() {
           )}
 
           {view === 'waiting' && socket.roomCode && (
-            <WaitingView code={socket.roomCode} connected={socket.connected} onExit={handleBoothExit} />
+            <WaitingView
+              code={socket.roomCode}
+              joinToken={socket.joinToken}
+              connected={socket.connected}
+              onExit={handleBoothExit}
+            />
           )}
 
           {view === 'booth' && (

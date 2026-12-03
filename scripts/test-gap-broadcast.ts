@@ -12,9 +12,9 @@ const done = (ok: boolean, msg: string) => {
 }
 
 A.on('room:create', () => {})
-A.emit('room:create', { name: 'Rohan' }, (res: { ok: boolean; roomCode?: string }) => {
+A.emit('room:create', { name: 'Rohan' }, (res: { ok: boolean; roomCode?: string; joinToken?: string }) => {
   if (!res.ok || !res.roomCode) return done(false, 'create failed')
-  B.emit('room:join', { code: res.roomCode, name: 'Priya' }, (join: { ok: boolean }) => {
+  B.emit('room:join', { code: res.roomCode, name: 'Priya', token: res.joinToken }, (join: { ok: boolean }) => {
     if (!join.ok) return done(false, 'join failed')
     B.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number }) => {
       const gap = data?.gapSeconds

@@ -95,11 +95,19 @@ if [ -f "./next-service-dist/server.js" ]; then
             ;;
     esac
 
-    # 照片存储模式：AWS 相关环境变量齐全时走 S3，否则存数据库
+    # 照片存储模式：S3 相关环境变量齐全时走对象存储（私有桶，经应用鉴权路由读取），
+    # 否则写入本地磁盘 PHOTO_STORAGE_DIR（默认 ./storage/photos，注意需要持久化卷）
     if [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] && [ -n "${S3_BUCKET:-}" ]; then
-        echo "📷 照片存储: S3 存储桶 ${S3_BUCKET}"
+        echo "📷 照片存储: S3 兼容对象存储 (S3_BUCKET=${S3_BUCKET})"
     else
-        echo "📷 照片存储: 数据库内联（未配置 AWS 环境变量）"
+        echo "📷 照片存储: 本地文件系统 (PHOTO_STORAGE_DIR=${PHOTO_STORAGE_DIR:-./storage/photos})"
+        echo "   ⚠️  本地存储需要持久化磁盘；临时文件系统平台重启后照片会丢失"
+    fi
+    # 过期照片清理调度器随服务启动（CLEANUP_ENABLED=false 可关闭，改用外部 cron）
+    if [ "${CLEANUP_ENABLED:-}" = "false" ]; then
+        echo "🧹 过期照片清理: 已禁用 (CLEANUP_ENABLED=false) — 请自行运行 scripts/cleanup-once.ts"
+    else
+        echo "🧹 过期照片清理: 内置调度器已启动 (每 ${CLEANUP_INTERVAL_SECONDS:-60} 秒)"
     fi
     
     # 后台启动 Next.js

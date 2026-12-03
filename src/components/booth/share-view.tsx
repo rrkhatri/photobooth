@@ -57,7 +57,8 @@ export function ShareView({
         const response = await fetch(`/api/sessions/${code}`, { cache: 'no-store' })
         if (!response.ok) return
         const data = (await response.json()) as PassSession
-        if (!cancelled && data?.status === 'complete' && !completeRef.current) {
+        const finished = data?.status === 'complete' || data?.status === 'expired'
+        if (!cancelled && finished && !completeRef.current) {
           completeRef.current = true
           onSessionCompleteRef.current(data)
         }

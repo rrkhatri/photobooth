@@ -9,37 +9,101 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// A finished photobooth strip (composited image) saved to the shared gallery.
-// `image` holds either the composited JPEG as a data URL (server storage) or
-// an https URL (when S3 storage is configured via AWS env vars).
-model Strip {
-  id        String   @id @default(cuid())
-  roomCode  String   @db.VarChar(16) // booth room code, e.g. "LOVE"
-  mode      String   @db.VarChar(16) // "couple" | "solo"
-  nameA     String   @db.VarChar(48) // creator / left column name
-  nameB     String?  @db.VarChar(48) // joiner / right column name (couple mode)
-  caption   String?  @db.VarChar(120) // custom caption printed at the bottom of the strip
-  image     String   @db.LongText // composited strip: data URL or S3 https URL
-  createdAt DateTime @default(now())
-
-  @@index([createdAt])
-}
-
 // A "pass the booth" session: one partner finishes their poses, a link with
 // the code is sent over, and the other partner completes their part whenever
 // they like. The strip is composited once both sides are done.
+//
+// Photo binaries are NEVER stored here — only photo metadata lives in the
+// `Photo` table (storage backend + relative path / object key). The legacy
+// `photosA` / `photosB` columns kept inline data URLs in old deployments;
+// they are deprecated, made nullable, and new writes leave them NULL.
+// `scripts/migrate-inline-photos.ts` moves legacy rows onto file storage.
 model BoothSession {
   id         String   @id @default(cuid())
   code       String   @unique @db.VarChar(16) // 4-char share code, e.g. "K7QP"
   gapSeconds Int      @default(5) // seconds between shots the creator chose
   shotCount  Int      @default(4) // photos per strip the creator picked: 2, 4, 6 or 8
   nameA      String   @db.VarChar(48) // partner A (creator) display name
-  photosA    String   @db.LongText // JSON string[] of photo data URLs or S3 https URLs
   nameB      String?  @db.VarChar(48) // partner B display name
-  photosB    String?  @db.LongText // JSON string[] of photo data URLs or S3 https URLs
-  doneB      Boolean  @default(false) // true once both sides are complete
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  doneB      Boolean  @default(false) // true once both sides uploaded their photos
+
+  // Device readiness + expiry (all timestamps are computed server-side):
+  // readyA/readyB are set the first time each device confirms it has the
+  // finished strip. Duplicate confirmations never reset them.
+  readyA DateTime?
+  readyB DateTime?
+  // Set once (atomically) when BOTH devices confirmed — files are deleted
+  // SESSION_TTL_MINUTES after this moment.
+  expiresAt DateTime?
+  // Safety net for abandoned sessions: photos are deleted once this passes,
+  // even if the devices never confirmed.
+  hardExpiresAt DateTime
+
+  // Deprecated legacy columns (kept for non-destructive migration).
+  photosA String? @db.LongText // JSON string[] of legacy inline photo values
+  photosB String? @db.LongText // JSON string[] of legacy inline photo values
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  photos Photo[]
 
   @@index([createdAt])
+  @@index([expiresAt])
+  @@index([hardExpiresAt])
+}
+
+// One stored photograph file — either an original shot from a session, or a
+// generated (composited) gallery strip. Only metadata lives here; the bytes
+// live on the local filesystem (storage = "local", path = relative path under
+// PHOTO_STORAGE_DIR) or in an S3-compatible bucket (storage = "s3",
+// path = object key).
+model Photo {
+  id        String   @id @default(cuid())
+  sessionId String? // owning BoothSession (originals); null for gallery strips
+  stripId   String?  @unique // owning Strip (generated composites)
+  kind      String   @db.VarChar(16) // "original" | "generated"
+  side      String?  @db.VarChar(1) // "a" | "b" for session originals
+  position  Int      @default(0) // index within its side's photo list
+  storage   String   @db.VarChar(16) // "local" | "s3"
+  path      String   @db.VarChar(512) // local relative path or S3 object key
+  mimeType  String   @db.VarChar(32)
+  byteSize  Int
+  createdAt DateTime @default(now())
+  // When the file may be deleted (set for strips; session photos follow the
+  // session's expiresAt / hardExpiresAt instead).
+  expiresAt       DateTime?
+  deletedAt       DateTime? // soft delete: file removed, metadata retained
+  cleanupAttempts Int       @default(0) // failed cleanup attempts (observability)
+
+  session BoothSession? @relation(fields: [sessionId], references: [id])
+  strip   Strip?        @relation(fields: [stripId], references: [id])
+
+  @@index([sessionId])
+  @@index([deletedAt, expiresAt])
+}
+
+// A finished photobooth strip (composited image) saved to the shared gallery.
+// The composite bytes live in the related Photo row (kind = "generated").
+// The legacy `image` column kept the composite as an inline data URL in old
+// deployments; it is deprecated, made nullable, and new writes leave it NULL.
+model Strip {
+  id       String  @id @default(cuid())
+  roomCode String  @db.VarChar(16) // booth room code, e.g. "LOVE"
+  mode     String  @db.VarChar(16) // "couple" | "solo"
+  nameA    String  @db.VarChar(48) // creator / left column name
+  nameB    String? @db.VarChar(48) // joiner / right column name (couple mode)
+  caption  String? @db.VarChar(120) // custom caption printed at the bottom
+  image    String? @db.LongText // DEPRECATED legacy inline composite
+  photo    Photo?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// Single-row mutex table so that only one cleanup worker processes a batch at
+// a time — even when the app runs on multiple instances sharing one database.
+model CleanupLock {
+  id       Int       @id
+  lockedAt DateTime?
 }

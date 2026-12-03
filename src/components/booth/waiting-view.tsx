@@ -1,26 +1,41 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Check, ChevronLeft, Copy, Heart, WifiOff } from 'lucide-react'
+import { Check, ChevronLeft, Copy, Heart, Link2, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 interface WaitingViewProps {
   code: string
+  /** secret join capability — part of the invite link, never just the code */
+  joinToken: string | null
   connected: boolean
   onExit: () => void
 }
 
-export function WaitingView({ code, connected, onExit }: WaitingViewProps) {
-  const [copied, setCopied] = useState(false)
+export function WaitingView({ code, joinToken, connected, onExit }: WaitingViewProps) {
+  const [copiedCode, setCopiedCode] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
+  // link resolved after mount — reading window during render makes server
+  // and client HTML disagree (hydration mismatch). Scheduled in a timer so
+  // the effect itself never calls setState synchronously.
+  const [link, setLink] = useState('')
 
-  const copyCode = async () => {
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setLink(joinToken ? `${window.location.origin}/?booth=${code}&t=${joinToken}` : ''),
+      0,
+    )
+    return () => clearTimeout(timer)
+  }, [code, joinToken])
+
+  const copy = async (text: string, mark: (value: boolean) => void) => {
     try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      await navigator.clipboard.writeText(text)
+      mark(true)
+      setTimeout(() => mark(false), 2000)
     } catch {
-      setCopied(false)
+      mark(false)
     }
   }
 
@@ -52,13 +67,43 @@ export function WaitingView({ code, connected, onExit }: WaitingViewProps) {
         <Button
           variant="outline"
           size="icon"
-          onClick={() => void copyCode()}
+          onClick={() => void copy(code, setCopiedCode)}
           aria-label="Copy booth code"
           className="size-11 rounded-xl border-rose-200 text-rose-600 hover:bg-rose-50"
         >
-          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copiedCode ? <Check className="size-4" /> : <Copy className="size-4" />}
         </Button>
       </div>
+
+      {/* invite link — the code alone can't let someone in, so share this */}
+      {link && (
+        <div className="mt-6 w-full max-w-md rounded-2xl border border-rose-100 bg-white p-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <Link2 className="ml-1.5 size-4 shrink-0 text-rose-400" aria-hidden />
+            <input
+              readOnly
+              value={link}
+              onFocus={(event) => event.target.select()}
+              aria-label="Booth invite link"
+              className="w-full min-w-0 rounded-lg bg-stone-50 px-2 py-2 text-sm text-stone-600 outline-none"
+            />
+          </div>
+          <Button
+            onClick={() => void copy(link, setCopiedLink)}
+            className="mt-2 w-full bg-rose-600 hover:bg-rose-700"
+          >
+            {copiedLink ? (
+              <>
+                <Check className="size-4" aria-hidden /> Invite link copied
+              </>
+            ) : (
+              <>
+                <Copy className="size-4" aria-hidden /> Copy invite link
+              </>
+            )}
+          </Button>
+        </div>
+      )}
 
       <div className="relative mt-10 flex size-20 items-center justify-center">
         <motion.span
@@ -78,8 +123,8 @@ export function WaitingView({ code, connected, onExit }: WaitingViewProps) {
         Waiting for your person to join…
       </p>
       <p className="mt-2 max-w-sm text-center text-sm text-stone-500">
-        On their phone they tap <span className="font-medium text-stone-700">Join a booth</span> and
-        enter this code. The booth opens the moment they are in.
+        Send them the invite link — it opens the booth on their phone or laptop
+        right away. The booth starts the moment they are in.
       </p>
 
       {!connected && (

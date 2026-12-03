@@ -1,21 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { persistImages } from '@/lib/storage'
 import { isLayoutOption } from '@/components/booth/types'
+import { hardExpiryFrom } from '@/lib/expiry'
+import { uploadPhoto, validatePhotoBatch } from '@/lib/photos'
+import { InvalidPhotoError } from '@/lib/storage'
 
 // "Pass the booth" sessions: the creator finishes their poses, a share code
 // is returned, and the partner completes their part later via /booth/[code].
+//
+// Photos are stored as files (local disk or S3 — see src/lib/storage.ts);
+// MySQL keeps only metadata rows. Sessions get a hard maximum lifetime so
+// abandoned booths never keep photos around indefinitely.
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no 0/O/1/I
-const PHOTO_SCHEMA = z
-  .array(z.string().startsWith('data:image/').max(1_600_000))
-  .min(2)
-  .max(8)
+const MAX_BATCH_PHOTOS = 16
 
 const CreateSessionSchema = z.object({
   name: z.string().trim().min(1).max(24),
-  photos: PHOTO_SCHEMA,
+  photos: z.array(z.string().min(1)).min(1).max(MAX_BATCH_PHOTOS),
   gapSeconds: z.number().int().min(1).max(30).default(5),
   /** how many photos the strip holds: 2, 4, 6 or 8 */
   shotCount: z
@@ -51,26 +57,52 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Retry on the (very unlikely) code collision
+    // Full server-side validation: MIME allowlist, magic bytes, per-photo
+    // and per-batch size limits (throws InvalidPhotoError).
+    let validated
+    try {
+      validated = validatePhotoBatch(photos)
+    } catch (error) {
+      if (error instanceof InvalidPhotoError) {
+        return NextResponse.json({ error: error.message }, { status: 400 })
+      }
+      throw error
+    }
+
+    // Retry on the (very unlikely) code collision. The session row is
+    // created before any file is written, and each photo row is created
+    // before its file — so a failure never leaves orphaned objects.
     for (let attempt = 0; attempt < 5; attempt++) {
+      const code = generateCode()
       try {
-        const code = generateCode()
-        // S3 mode uploads the photos under sessions/<code>/a-<i> and stores
-        // URLs; server mode keeps data URLs inline (existing workflow).
-        const storedPhotos = await persistImages(photos, `sessions/${code}`, 'a')
         const session = await db.boothSession.create({
           data: {
             code,
             gapSeconds,
             shotCount,
             nameA: name,
-            photosA: JSON.stringify(storedPhotos),
+            hardExpiresAt: hardExpiryFrom(new Date()),
           },
         })
+
+        for (let i = 0; i < validated.length; i++) {
+          await uploadPhoto(validated[i]!, {
+            keyPrefix: 'sessions',
+            kind: 'original',
+            sessionId: session.id,
+            side: 'a',
+            position: i,
+          })
+        }
+
         return NextResponse.json({ code: session.code }, { status: 201 })
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
+        if (error instanceof InvalidPhotoError) {
+          return NextResponse.json({ error: error.message }, { status: 400 })
+        }
         if (!message.includes('Unique constraint')) throw error
+        // code collision — try the next code
       }
     }
     return NextResponse.json(

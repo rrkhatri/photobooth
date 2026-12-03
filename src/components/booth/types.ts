@@ -64,9 +64,22 @@ export interface PassSessionComplete {
   photosB: string[]
   createdAt: string
   completedAt: string
+  /** when the photo files expire (server-computed countdown), if running */
+  expiresAt?: string | null
 }
 
-export type PassSession = PassSessionAwaiting | PassSessionComplete
+/** Both sides finished, but the photo files have since expired and been
+ *  deleted — only the session metadata remains. */
+export interface PassSessionExpired {
+  status: 'expired'
+  code: string
+  nameA: string
+  nameB: string | null
+  createdAt: string
+  completedAt: string
+}
+
+export type PassSession = PassSessionAwaiting | PassSessionComplete | PassSessionExpired
 
 /* ---------- live camera filters ---------- */
 

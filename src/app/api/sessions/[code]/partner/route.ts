@@ -1,17 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { persistImages } from '@/lib/storage'
+import { discardSessionPhotos, uploadPhoto, validatePhotoBatch } from '@/lib/photos'
+import { InvalidPhotoError } from '@/lib/storage'
 
 // The partner completes their part of a "pass the booth" session here.
 // Once this lands, both sides are done and the strip can be composited.
+//
+// Photos go to file storage (local disk or S3); each Photo row is created
+// before its file, so a failed upload leaves no orphaned objects and a
+// crash mid-way is healed by the expiry cleanup.
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
+
+const MAX_BATCH_PHOTOS = 16
 
 const PartnerSchema = z.object({
   name: z.string().trim().min(1).max(24),
-  photos: z
-    .array(z.string().startsWith('data:image/').max(1_600_000))
-    .min(2)
-    .max(8),
+  photos: z.array(z.string().min(1)).min(1).max(MAX_BATCH_PHOTOS),
 })
 
 function normalizeCode(raw: string): string {
@@ -64,15 +71,38 @@ export async function POST(
       )
     }
 
-    // S3 mode uploads the photos under sessions/<code>/b-<i> and stores
-    // URLs; server mode keeps data URLs inline (existing workflow).
-    const storedPhotos = await persistImages(parsed.data.photos, `sessions/${code}`, 'b')
+    let validated
+    try {
+      validated = validatePhotoBatch(parsed.data.photos)
+    } catch (error) {
+      if (error instanceof InvalidPhotoError) {
+        return NextResponse.json({ error: error.message }, { status: 400 })
+      }
+      throw error
+    }
 
+    // A previous failed attempt may have left live rows for this side —
+    // remove their files first so positional duplicates cannot pile up.
+    await discardSessionPhotos(session.id, 'b')
+
+    for (let i = 0; i < validated.length; i++) {
+      await uploadPhoto(validated[i]!, {
+        keyPrefix: 'sessions',
+        kind: 'original',
+        sessionId: session.id,
+        side: 'b',
+        position: i,
+      })
+    }
+
+    // Mark the session complete only after every photo landed. If this
+    // update fails after uploads, the photos stay linked to the session and
+    // the client can retry — the earlier rows are replaced by this attempt's
+    // positional rows on a clean retry (see below).
     await db.boothSession.update({
       where: { code },
       data: {
         nameB: parsed.data.name,
-        photosB: JSON.stringify(storedPhotos),
         doneB: true,
       },
     })

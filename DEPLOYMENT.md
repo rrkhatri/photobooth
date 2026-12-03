@@ -1,25 +1,70 @@
 # Deploying Booth for Two
 
 The app is a Next.js (App Router) server plus a small socket.io relay, a
-MySQL database (Prisma), and — optionally — an S3 bucket for photo storage.
+MySQL database (Prisma), and a photo storage layer that is either the
+**local filesystem** (default) or an **S3-compatible object store** (optional).
 
 ```
-browser ── Next.js server (port 3000)  ── MySQL  (sessions, gallery strips)
-        └─ booth-service (port 3003,   ── S3     (photos, when AWS envs are set)
-           socket.io relay for the
+browser ── Next.js server (port 3000) ── MySQL              (sessions, photo metadata — never image bytes)
+        │     └─ /api/photos/[id]  ── storage/photos/       (local files, default)
+        │                          └─ S3 / R2 / MinIO …     (private bucket, optional)
+        └─ booth-service (port 3003, socket.io relay for the
            live "booth for two" mode)
 ```
 
+Key behaviours:
+
+* **Photos are never stored in MySQL.** The database keeps only metadata
+  (storage backend, relative path / object key, MIME type, size, expiry).
+* **Local mode (default):** files are written under `PHOTO_STORAGE_DIR`
+  (default `./storage/photos`, outside `public/`) and served through the
+  authenticated route `/api/photos/<id>`.
+* **S3 mode:** files are uploaded to a **private** bucket; only object keys
+  are stored in MySQL. The app fetches objects with the server's credentials
+  and streams them through the same `/api/photos/<id>` route. No public
+  bucket URLs, no presigned URLs, no bucket CORS needed.
+* **Automatic expiration:** session photos are deleted 15 minutes after
+  **both devices confirmed** they received the finished strip; abandoned
+  sessions are cleaned after a configurable maximum lifetime; gallery strips
+  are retained for a configurable period. Metadata rows are kept forever.
+* **Background cleanup:** a scheduler inside the Next.js server sweeps
+  expired photos at least once a minute (a standalone cron script is
+  available as an alternative). A database mutex makes it safe with
+  multiple app instances.
+
+---
+
 ## 1. Environment variables
 
-See `.env.example`. The short version:
-
-| Variable | Required | Purpose |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | `mysql://user:pass@host:3306/database` — the app uses MySQL (Prisma `provider = "mysql"`) |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET`, `AWS_REGION` | no | When all set, photos are uploaded to S3 and only URLs land in MySQL. When absent, photos are stored inline as data URLs (the original workflow) |
-| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_BASE_URL` | no | For S3-compatible stores (Cloudflare R2, MinIO, Spaces, B2) and CDNs in front of the bucket |
-| `NEXT_PUBLIC_BOOTH_SERVICE_URL` | no | Public base URL of the socket.io relay, if it is not reachable same-origin (build-time variable) |
+| `DATABASE_URL` | — | **Required.** `mysql://user:pass@host:3306/database`. MySQL 8+ or MariaDB 10.6+. |
+| `PHOTO_STORAGE_DIR` | `./storage/photos` | Local-mode photo directory. **Must live on a persistent volume.** Kept outside `public/`; files are served only through `/api/photos/<id>`. |
+| `MAX_PHOTO_MB` | `5` | Max decoded size per uploaded photograph. |
+| `MAX_BATCH_MB` | `40` | Max total decoded size per upload batch (max 16 photos per batch). |
+| `SESSION_TTL_MINUTES` | `15` | Countdown length after both devices confirmed readiness. |
+| `SESSION_MAX_LIFETIME_HOURS` | `24` | Fallback lifetime for sessions that never reach both confirmations (abandoned booths). `0` disables the fallback. |
+| `STRIP_RETENTION_HOURS` | `168` (7 days) | How long saved gallery strips (generated images) are kept. `0` keeps them forever. |
+| `CLEANUP_ENABLED` | `true` | Start the in-process cleanup scheduler on boot. Set `false` if you run the cleanup from cron instead. |
+| `CLEANUP_INTERVAL_SECONDS` | `60` | How often the scheduler sweeps for expired photos (min 10). |
+| `CLEANUP_BATCH_SIZE` | `100` | Photos processed per sweep chunk. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | S3 credentials (also accepts `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`). |
+| `S3_BUCKET` | — | Bucket name (also accepts `AWS_S3_BUCKET`). |
+| `AWS_REGION` | — | AWS region. For S3-compatible endpoints it can be omitted (`auto` is used). |
+| `S3_ENDPOINT` | — | Custom endpoint for S3-compatible stores (R2, MinIO, Spaces, B2…). |
+| `S3_FORCE_PATH_STYLE` | `false` | `true` for most S3-compatible stores (R2, MinIO). |
+| `NEXT_PUBLIC_BOOTH_SERVICE_URL` | — | Public base URL of the socket.io relay when it is not reachable same-origin (build-time variable). |
+| `BOOTH_SERVICE_ORIGINS` | `*` | Comma-separated origins allowed to connect to the relay. Restrict this in production. |
+
+**S3 mode activates only when** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+and `S3_BUCKET` are all set (plus region, unless an endpoint is given).
+Anything missing → local filesystem mode.
+
+> `S3_PUBLIC_BASE_URL` from the old deployment is **no longer used**: photos
+> are never exposed through public bucket URLs. You can remove it from your
+> environment.
+
+---
 
 ## 2. Database (MySQL)
 
@@ -29,81 +74,100 @@ database (e.g. `booth_for_two`) with `utf8mb4`, then apply the schema:
 
 ```bash
 bun install
-
-# simple deploys — creates/updates tables directly from the schema
-DATABASE_URL="mysql://…" bun run db:push
-
-# or, production-style — applies prisma/migrations (baseline included)
-DATABASE_URL="mysql://…" bunx prisma migrate deploy
+DATABASE_URL="mysql://…" bunx prisma migrate deploy   # applies prisma/migrations
+# or, for simple deploys:  DATABASE_URL="mysql://…" bun run db:push
 ```
 
-Note: photos can be several MB each. If you do **not** configure S3, make
-sure the server's `max_allowed_packet` is at least 64 MB
-(`SET GLOBAL max_allowed_packet = 67108864;` on MySQL/MariaDB).
+Migrations are additive (the `Photo` + `CleanupLock` tables and the
+readiness/expiry columns are added; nothing is dropped). Existing rows keep
+their legacy inline photo columns until you run the data migration below.
 
-Migrating from the old SQLite database (if you still have `db/custom.db`):
+### Migrating legacy data
 
-```bash
-DATABASE_URL="mysql://…" bun run scripts/migrate-sqlite-to-mysql.ts db/custom.db
-```
+* From the old **SQLite** database:
+  ```bash
+  DATABASE_URL="mysql://…" bun run scripts/migrate-sqlite-to-mysql.ts db/custom.db
+  ```
+* Old deployments stored photos as **base64 data URLs inside MySQL**
+  (`BoothSession.photosA/photosB`, `Strip.image`). Move them onto file
+  storage and free the database:
+  ```bash
+  DATABASE_URL="mysql://…" bun scripts/migrate-inline-photos.ts          # real run
+  DATABASE_URL="mysql://…" bun scripts/migrate-inline-photos.ts --dry-run
+  ```
+  The script is idempotent — interrupted runs can simply be restarted.
+  Migrated session photos get the session's normal expiry (the hard
+  lifetime is re-armed from "now"; pass `--no-rewind` to keep old deadlines).
 
-## 3. Photo storage on S3 (optional)
+Because photos are files now, `max_allowed_packet` no longer needs to be
+huge — the default is fine.
 
-### 3.1 Bucket + IAM
+---
 
-1. Create a bucket, e.g. `my-booth-photos`, and block **public** access —
-   serve objects through CloudFront (recommended) or make the bucket public
-   if you prefer simplicity.
-2. Create an IAM user (or role) with least-privilege write access. Policy:
+## 3. Photo storage
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::my-booth-photos/*"
-    }
-  ]
-}
-```
+### 3.1 Local filesystem (default)
 
-3. Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET`,
-   `AWS_REGION` in the deployment environment.
+* Files are written under `PHOTO_STORAGE_DIR` (default `./storage/photos`,
+  relative to the working directory of the server process) with
+  server-generated UUID names — `sessions/<uuid>.jpg` and `strips/<uuid>.jpg`.
+* The directory sits **outside** `public/`, so nothing is statically served.
+  Photos are streamed by the authenticated route `/api/photos/<id>`, which
+  resolves the path from the database (never from the request), blocks
+  directory traversal, and refuses expired/deleted photos with `410 Gone`.
+* Responses carry `Cache-Control: private, max-age=300` — short, browser-only
+  caching that respects the temporary nature of the photos.
 
-Objects are written under `strips/<uuid>.jpg` (gallery strips) and
-`sessions/<code>/a-0.jpg…` / `b-0.jpg…` (pass-the-booth photos) with
-`Cache-Control: public, max-age=31536000, immutable`.
+**Persistence warning — read this before choosing local storage:**
 
-### 3.2 Bucket CORS (required)
+* Local filesystem storage **requires a persistent disk/volume**. On platforms
+  with an ephemeral filesystem (Heroku dynos, most container rebuilds,
+  Railway/Render without a volume), **photos will disappear on redeploy or
+  restart**. Use a mounted volume, or use S3-compatible storage instead.
+* **Multiple app instances + local storage do not mix**: photos uploaded on
+  instance A live on A's disk. Serving and cleanup would break. Either run a
+  single instance, put the storage dir on shared network storage, or use
+  S3-compatible storage (which works with any number of instances).
 
-The strip compositor draws photos onto an HTML canvas and exports the
-result. Photos loaded from another origin must be served with CORS headers,
-otherwise exports fail with "Could not load a photo for the strip".
-Bucket → Permissions → CORS configuration:
+### 3.2 AWS S3
 
-```json
-[
-  {
-    "AllowedHeaders": ["*"],
-    "AllowedMethods": ["GET"],
-    "AllowedOrigins": ["https://your-app-domain.com"],
-    "ExposeHeaders": [],
-    "MaxAgeSeconds": 3000
-  }
-]
-```
+1. Create a **private** bucket (keep "Block public access" ON — the app
+   never serves bucket URLs to browsers).
+2. Create an IAM user (or role) with least-privilege access — the app needs
+   exactly these object-level actions:
 
-### 3.3 Serving the photos
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+         "Resource": "arn:aws:s3:::my-booth-photos/*"
+       }
+     ]
+   }
+   ```
 
-- Simple: disable "Block public access" and let the app use the default
-  `https://<bucket>.s3.<region>.amazonaws.com/<key>` URLs.
-- Recommended: CloudFront in front of the bucket, then set
-  `S3_PUBLIC_BASE_URL=https://cdn.your-domain.com` (forward the
-  `Origin` header in the cache behavior so CORS keeps working).
+   (Add `s3:ListBucket` on `arn:aws:s3:::my-booth-photos` only if you want
+   bucket-level enumeration for operational tooling — the app does not
+   need it.)
+3. Set the env vars:
 
-S3-compatible alternatives work too — Cloudflare R2 example:
+   ```env
+   AWS_ACCESS_KEY_ID=…
+   AWS_SECRET_ACCESS_KEY=…
+   S3_BUCKET=my-booth-photos
+   AWS_REGION=ap-south-1
+   ```
+
+**Bucket CORS configuration is NOT required.** The browser never talks to
+the bucket directly — the app server fetches objects with its credentials
+and streams them same-origin through `/api/photos/<id>`. This is also why
+the canvas compositor (strip export) works without any CORS setup: the
+photos are same-origin images, which cannot taint the canvas.
+
+### 3.3 Cloudflare R2 (and other S3-compatible stores)
 
 ```env
 AWS_ACCESS_KEY_ID=<r2 access key>
@@ -111,27 +175,107 @@ AWS_SECRET_ACCESS_KEY=<r2 secret>
 S3_BUCKET=my-booth-photos
 S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
 S3_FORCE_PATH_STYLE=true
-S3_PUBLIC_BASE_URL=https://cdn.my-domain.com
 ```
 
-## 4. Build and run the Next.js server
+* Works the same as AWS S3: private bucket, app-served photos, deletes
+  included. The R2 token needs the *Object Read & Write* permission
+  (Get/Put/Delete).
+* MinIO / DigitalOcean Spaces / Backblaze B2 follow the same pattern:
+  set `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE=true`.
+* Optional belt-and-braces: a bucket lifecycle rule that deletes objects
+  under `sessions/` and `strips/` after a few days catches anything a
+  crashed cleanup could theoretically miss (the app's own cleanup is the
+  primary mechanism).
+
+---
+
+## 4. Automatic photo expiration
+
+Business rules (all timestamps are computed **server-side**):
+
+1. Device A uploads its photos (session created, hard lifetime armed).
+2. Device B uploads its photos (session complete, strip can be composited).
+3. Each device confirms readiness once it has **rendered the finished strip**
+   (`POST /api/sessions/<code>/ack`) — the app's result view does this
+   automatically.
+4. Only when **both** devices have confirmed does the
+   `SESSION_TTL_MINUTES` (default 15 min) countdown start. `expires_at` is
+   set exactly once with an atomic conditional update:
+   * a single device confirming never triggers expiry;
+   * duplicate confirmations / reconnects never reset the timer;
+   * if one device disappears, the other's confirmation just waits — the
+     session's hard lifetime is the fallback.
+5. When the countdown elapses (or the hard lifetime passes for sessions
+   that never got both confirmations), the cleanup deletes **all original
+   and generated photo files** of that session.
+6. Database rows are **never deleted** — photos are marked `deleted_at`,
+   and the booth/session/strip metadata (names, layout, timestamps) is
+   retained permanently. Expired sessions answer `status: "expired"`,
+   expired photos answer `410 Gone`.
+
+Gallery strips (generated images saved on purpose) get their own expiry at
+save time: `STRIP_RETENTION_HOURS` (default 7 days, `0` = keep forever).
+The gallery then shows the strip's metadata with a placeholder.
+
+Solo sessions and live couple sessions never upload photos to the server
+(solo stays on the device; live sessions are relayed peer-to-peer), so they
+have nothing to expire.
+
+---
+
+## 5. Background cleanup
+
+* **How it runs:** `src/instrumentation.ts` starts a scheduler when the
+  Next.js server boots (dev and production/standalone). Every
+  `CLEANUP_INTERVAL_SECONDS` (default 60) it scans MySQL for expired,
+  not-yet-deleted photos and removes their files through the storage
+  abstraction (local FS **and** S3/R2 alike).
+* **Survives restarts:** all expiry state lives in the database
+  (`expires_at`, `hard_expires_at`, `deleted_at`); the scheduler just
+  rescans. A photo that expired while the server was down is swept on the
+  first pass after boot.
+* **Retries:** a failed deletion (e.g. storage hiccup) leaves the row
+  untouched and increments `cleanup_attempts`; the next pass retries.
+  Deletion is idempotent (a missing file counts as deleted), so running the
+  sweep twice, or after a crash, is always safe.
+* **Multiple instances:** a single-row mutex table (`CleanupLock`) ensures
+  only one instance processes a batch at a time; a crashed worker's lock
+  goes stale after 3 minutes. Per-photo marking uses atomic conditional
+  updates, so even a race cannot double-delete or lose a deletion.
+* **External cron instead:** set `CLEANUP_ENABLED=false` on the app and run
+
+  ```bash
+  * * * * * cd /app && DATABASE_URL="mysql://…" bun scripts/cleanup-once.ts
+  ```
+
+  The script uses the same mutex, so mixing it with app instances is safe.
+
+---
+
+## 6. Build and run the Next.js server
 
 ```bash
 bun install
 bun run build          # produces .next/standalone (output: "standalone")
-cp -r .next/static .next/standalone/.next/
+cp -r .next/static .next/standalone/.next/   # (bun run build does this already)
 cp -r public .next/standalone/
 
 cd .next/standalone
 NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 \
 DATABASE_URL="mysql://…" \
-[AWS_…] node server.js   # or: bun server.js
+[PHOTO_STORAGE_DIR=/var/lib/booth/photos] \
+[AWS_… / S3_…] node server.js   # or: bun server.js
 ```
 
-## 5. The realtime relay (booth-service)
+The cleanup scheduler starts automatically on boot (see §5).
+
+---
+
+## 7. The realtime relay (booth-service)
 
 The live couple mode needs `mini-services/booth-service` (socket.io, port
-3003). Run it next to the app:
+3003). Rooms live in memory (photos are relayed peer-to-peer and never
+persisted there), so run it as a **single instance**.
 
 ```bash
 cd mini-services/booth-service
@@ -139,33 +283,138 @@ bun install
 bun index.ts            # or: node --experimental-strip-types index.ts
 ```
 
-- Same host + reverse proxy: route websocket traffic (path `/`, upgrade
-  requests) from your domain to port 3003 — no env var needed, the client
-  connects same-origin.
-- Different domain: set `NEXT_PUBLIC_BOOTH_SERVICE_URL=https://booth-ws.example.com`
-  **before building** (it is inlined into the client bundle). The relay
-  already accepts cross-origin connections.
+### Security model
+
+* `room:create` returns a room code **plus a join token**. The creator
+  shares an **invite link** (`https://your-app/?booth=CODE&t=TOKEN`); the
+  waiting screen shows code + link with a copy button.
+* `room:join` requires code **and** token (compared in constant time), so
+  guessing or overhearing the 4-char code alone cannot get anyone in.
+* All socket events validate room membership; names, photos and preview
+  frames are validated server-side before relaying.
+* Failed joins are rate-limited per IP (8 failures / 60s), as are room
+  creations (12 / 60s).
+* Disconnects clear the room/session state, so reconnects cannot create
+  duplicate device confirmations.
+* Set `BOOTH_SERVICE_ORIGINS=https://your-app-domain.com` to restrict which
+  origins may connect (unset allows all — fine when reached same-origin
+  behind a reverse proxy).
+
+### Reverse proxy
+
+The relay listens on path `/` (do not change it — the bundled Caddyfile
+routes on it). Proxy that path with WebSocket upgrades:
+
+**Caddy**
+
+```
+booth.example.com {
+    handle /booth-ws/* {
+        uri strip_prefix /booth-ws
+        reverse_proxy localhost:3003
+    }
+    reverse_proxy localhost:3000
+}
+```
+
+**nginx** (the `upgrade` header pair is what makes WebSocket work):
+
+```nginx
+location /booth-ws/ {
+    proxy_pass http://127.0.0.1:3003/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 60s;
+}
+```
+
+Same host + reverse proxy → the client connects same-origin, no env var
+needed. Different domain → set
+`NEXT_PUBLIC_BOOTH_SERVICE_URL=https://booth-ws.example.com` **before
+building** (it is inlined into the client bundle).
 
 Solo mode and pass-the-booth (share-code) mode work without the relay.
 
-## 6. Quick deploy sketches
+---
 
-**Railway** — add a MySQL plugin, set `DATABASE_URL` (and the AWS vars if
-you want S3), build `bun install && bun run build`, start
+## 8. Deployment sketches
+
+**VPS (single box — simplest)** — MySQL + the app + the relay behind
+nginx/Caddy. Local filesystem storage is fine **if** you keep
+`PHOTO_STORAGE_DIR` on the root disk (not a tmpfs!) and run one app
+instance. Apply migrations in the deploy step:
+
+```bash
+bun install && bun run build
+DATABASE_URL="mysql://…" bunx prisma migrate deploy
+cd .next/standalone && DATABASE_URL="mysql://…" node server.js &
+cd ../mini-services/booth-service && bun index.ts &
+```
+
+**Railway** — add a MySQL plugin and set `DATABASE_URL`. **Do not use local
+filesystem storage** unless you attach a Volume and point
+`PHOTO_STORAGE_DIR` at it — Railway's filesystem is ephemeral, so photos
+stored on it are lost on every redeploy. S3/R2 storage (or any
+S3-compatible plugin) is the recommended setup. Build
+`bun install && bun run build`, start with
 `bunx prisma migrate deploy && node .next/standalone/server.js`. Run
-`mini-services/booth-service` as a second service and set
-`NEXT_PUBLIC_BOOTH_SERVICE_URL` to its public URL.
+`mini-services/booth-service` as a **second service** and set
+`NEXT_PUBLIC_BOOTH_SERVICE_URL` to its public URL at build time.
 
-**VPS (single box)** — MySQL + the app + the relay behind nginx/Caddy:
+**Render** — same pattern. A Render Disk can back
+`PHOTO_STORAGE_DIR=/var/data/booth-photos` for single-instance local
+storage; otherwise use S3/R2. Render Cron Jobs can run
+`scripts/cleanup-once.ts` if you prefer external scheduling
+(set `CLEANUP_ENABLED=false` on the web service).
 
+**Fly.io / containers** — mount a volume for local storage
+(`[mounts] source="booth_photos" destination="/var/lib/booth/photos"` plus
+`PHOTO_STORAGE_DIR=/var/lib/booth/photos`) or use S3/R2. Run the relay as a
+separate process/service.
+
+**This workspace's preview** — `.zscripts/dev.sh` starts the bundled
+user-space MariaDB (`scripts/mysql-dev.sh`), applies the schema and boots
+`next dev` + the relay. The packaged platform build requires `DATABASE_URL`
+to be set at boot. The preview host's filesystem is **ephemeral** — treat
+its local photo storage as demo-only.
+
+---
+
+## 9. Operations quick reference
+
+```bash
+# apply schema/migrations
+DATABASE_URL="mysql://…" bunx prisma migrate deploy
+
+# run one cleanup pass manually
+DATABASE_URL="mysql://…" bun scripts/cleanup-once.ts
+
+# verify what would be migrated from legacy inline storage
+DATABASE_URL="mysql://…" bun scripts/migrate-inline-photos.ts --dry-run
+
+# tests (local dev environment)
+bash scripts/test-storage-expiry.sh          # local storage + expiry + cleanup E2E
+bash scripts/test-s3-e2e.sh                  # S3-compatible storage E2E (s3rver)
+bun scripts/test-gap-broadcast.ts            # relay: session pacing (run first)
+bun scripts/test-booth-service.ts            # relay: full flow incl. tokens (run last)
+python3 scripts/test-pass-flow.py            # pass-the-booth REST flow
 ```
-example.com/*         -> localhost:3000   (Next.js)
-ws.example.com/ or
-example.com/booth-ws/ -> localhost:3003   (socket.io relay)
-```
 
-**This workspace's preview** — `.zscripts/dev.sh` starts a bundled
-user-space MariaDB (`scripts/mysql-dev.sh`), pushes the schema and boots
-`next dev`. The packaged platform build (`bun run build` via
-`.zscripts/build.sh`) requires `DATABASE_URL` to be set at boot since the
-database is no longer a bundled SQLite file.
+## 10. Known limitations
+
+* Local filesystem storage needs a persistent volume and a single app
+  instance (or shared network storage). Ephemeral-filesystem platforms lose
+  photos on redeploys.
+* The relay keeps rooms in memory — it must be a single instance (sticky
+  sessions if you must scale it; rooms are short-lived, so a restart only
+  affects live sessions in progress).
+* Pass-the-booth share codes are 4 characters; anyone with the link/code can
+  view that session's photos until they expire. Codes are unguessable photo
+  *IDs* in URLs (cuid), but the session endpoint itself is code-gated by
+  design.
+* The in-process cleanup scheduler does not run on serverless platforms
+  that never keep a process alive (e.g. Vercel functions). There, use
+  S3 storage + an external cron running `scripts/cleanup-once.ts`, or a
+  bucket lifecycle rule.
