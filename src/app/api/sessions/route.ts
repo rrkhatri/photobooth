@@ -1,19 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { isLayoutOption } from '@/components/booth/types'
 
-// "Pass the booth" sessions: the creator finishes their 4 poses, a share code
+// "Pass the booth" sessions: the creator finishes their poses, a share code
 // is returned, and the partner completes their part later via /booth/[code].
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no 0/O/1/I
 const PHOTO_SCHEMA = z
   .array(z.string().startsWith('data:image/').max(1_600_000))
-  .length(4)
+  .min(2)
+  .max(8)
 
 const CreateSessionSchema = z.object({
   name: z.string().trim().min(1).max(24),
   photos: PHOTO_SCHEMA,
   gapSeconds: z.number().int().min(1).max(30).default(5),
+  /** how many photos the strip holds: 2, 4, 6 or 8 */
+  shotCount: z
+    .number()
+    .int()
+    .refine(isLayoutOption, 'Photos per strip must be 2, 4, 6 or 8.')
+    .default(4),
 })
 
 function generateCode(): string {
@@ -34,7 +42,13 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       )
     }
-    const { name, photos, gapSeconds } = parsed.data
+    const { name, photos, gapSeconds, shotCount } = parsed.data
+    if (photos.length !== shotCount) {
+      return NextResponse.json(
+        { error: 'The photo count does not match the chosen strip layout.' },
+        { status: 400 },
+      )
+    }
 
     // Retry on the (very unlikely) code collision
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -43,6 +57,7 @@ export async function POST(request: NextRequest) {
           data: {
             code: generateCode(),
             gapSeconds,
+            shotCount,
             nameA: name,
             photosA: JSON.stringify(photos),
           },

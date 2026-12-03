@@ -9,7 +9,8 @@ const PartnerSchema = z.object({
   name: z.string().trim().min(1).max(24),
   photos: z
     .array(z.string().startsWith('data:image/').max(1_600_000))
-    .length(4),
+    .min(2)
+    .max(8),
 })
 
 function normalizeCode(raw: string): string {
@@ -47,6 +48,18 @@ export async function POST(
       return NextResponse.json(
         { error: 'This booth is already complete — open the link to see the strip.' },
         { status: 409 },
+      )
+    }
+
+    // the partner's photos must fill the layout the creator picked
+    if (parsed.data.photos.length !== session.shotCount) {
+      return NextResponse.json(
+        {
+          error: `This strip takes ${session.shotCount} ${
+            session.shotCount === 1 ? 'photo' : 'photos'
+          } — please retake the session with the same layout.`,
+        },
+        { status: 400 },
       )
     }
 

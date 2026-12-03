@@ -36,7 +36,7 @@ const SPROCKET = '#f1e7e4'
 /* ---------- card designs ---------- */
 
 /** how the strip edges are decorated */
-type EdgeStyle = 'sprocket' | 'hearts' | 'dots' | 'none'
+type EdgeStyle = 'sprocket' | 'hearts' | 'dots' | 'stars' | 'stitch' | 'confetti' | 'none'
 
 interface CardTheme {
   /** paper background of the strip */
@@ -127,6 +127,97 @@ const THEMES: Record<CardDesignId, CardTheme> = {
     photoStroke: 'rgba(120, 53, 15, 0.28)',
     matte: false,
     heart: '#c2410c',
+  },
+  mint: {
+    paper: '#ecfdf5',
+    brand: '#059669',
+    ink: '#064e3b',
+    soft: '#047857',
+    faint: 'rgba(4, 120, 87, 0.72)',
+    edge: '#6ee7b7',
+    edgeStyle: 'dots',
+    photoRadius: 14,
+    photoStroke: 'rgba(5, 150, 105, 0.24)',
+    matte: false,
+    heart: '#059669',
+  },
+  lavender: {
+    paper: '#f5f3ff',
+    brand: '#7c3aed',
+    ink: '#3b0764',
+    soft: '#6d28d9',
+    faint: 'rgba(109, 40, 217, 0.66)',
+    edge: 'rgba(139, 92, 246, 0.42)',
+    edgeStyle: 'hearts',
+    photoRadius: 14,
+    photoStroke: 'rgba(109, 40, 217, 0.22)',
+    matte: false,
+    heart: '#7c3aed',
+  },
+  neon: {
+    paper: '#1a0b26',
+    brand: '#f472b6',
+    ink: '#fdf4ff',
+    soft: '#e9d5ff',
+    faint: '#d8b4fe',
+    edge: '#a78bfa',
+    edgeStyle: 'stars',
+    photoRadius: 12,
+    photoStroke: 'rgba(244, 114, 182, 0.38)',
+    matte: false,
+    heart: '#f472b6',
+  },
+  kraft: {
+    paper: '#e5cfa8',
+    brand: '#7c4a21',
+    ink: '#432818',
+    soft: '#6b4423',
+    faint: 'rgba(107, 68, 35, 0.8)',
+    edge: '#b08d5c',
+    edgeStyle: 'stitch',
+    photoRadius: 6,
+    photoStroke: 'rgba(107, 68, 35, 0.3)',
+    matte: false,
+    heart: '#7c4a21',
+  },
+  onyx: {
+    paper: '#131313',
+    brand: '#fafafa',
+    ink: '#f5f5f5',
+    soft: '#d4d4d4',
+    faint: '#a3a3a3',
+    edge: '#404040',
+    edgeStyle: 'sprocket',
+    photoRadius: 10,
+    photoStroke: 'rgba(255, 255, 255, 0.22)',
+    matte: false,
+    heart: '#fafafa',
+  },
+  confetti: {
+    paper: '#fffbeb',
+    brand: '#db2777',
+    ink: '#500724',
+    soft: '#be185d',
+    faint: 'rgba(190, 24, 93, 0.68)',
+    edge: '#f472b6',
+    edgeStyle: 'confetti',
+    photoRadius: 12,
+    photoStroke: 'rgba(190, 24, 93, 0.2)',
+    matte: false,
+    heart: '#db2777',
+  },
+  peach: {
+    paper: '#fff1e6',
+    brand: '#ea580c',
+    ink: '#431407',
+    soft: '#c2410c',
+    faint: 'rgba(194, 65, 12, 0.72)',
+    edge: 'rgba(249, 115, 22, 0.42)',
+    edgeStyle: 'hearts',
+    photoRadius: 14,
+    photoStroke: 'rgba(194, 65, 12, 0.22)',
+    matte: false,
+    heart: '#ea580c',
   },
 }
 
@@ -230,7 +321,33 @@ function drawPhoto(
   ctx.restore()
 }
 
-/** Paint the strip edge decorations — sprocket holes, hearts or dots. */
+/** Draw a little four-point sparkle centered at (cx, cy), radius r. */
+function drawSparkle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.beginPath()
+  ctx.moveTo(0, -r)
+  ctx.quadraticCurveTo(0, 0, r, 0)
+  ctx.quadraticCurveTo(0, 0, 0, r)
+  ctx.quadraticCurveTo(0, 0, -r, 0)
+  ctx.quadraticCurveTo(0, 0, 0, -r)
+  ctx.closePath()
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.restore()
+}
+
+/** Deterministic confetti sprinkle colors for the confetti edge. */
+const CONFETTI_COLORS = ['#f472b6', '#fbbf24', '#34d399', '#a78bfa', '#fb7185', '#f97316']
+
+/** Paint the strip edge decorations — sprockets, hearts, dots, sparkles,
+    stitches or confetti sprinkles, depending on the design. */
 function drawEdges(ctx: CanvasRenderingContext2D, theme: CardTheme, stripH: number) {
   if (theme.edgeStyle === 'none') return
   ctx.save()
@@ -248,6 +365,40 @@ function drawEdges(ctx: CanvasRenderingContext2D, theme: CardTheme, stripH: numb
       ctx.beginPath()
       ctx.arc(STRIP_W - 14, y, 4, 0, Math.PI * 2)
       ctx.fill()
+    }
+  } else if (theme.edgeStyle === 'stars') {
+    for (let y = 20, i = 0; y <= stripH - 16; y += 36, i++) {
+      const r = i % 2 === 0 ? 7 : 4.5
+      drawSparkle(ctx, 22, y, r, theme.edge)
+      drawSparkle(ctx, STRIP_W - 22, y + 12, r, theme.edge)
+    }
+  } else if (theme.edgeStyle === 'stitch') {
+    ctx.strokeStyle = theme.edge
+    ctx.lineWidth = 2
+    ctx.setLineDash([7, 6])
+    ctx.beginPath()
+    ctx.moveTo(16, 12)
+    ctx.lineTo(16, stripH - 12)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(STRIP_W - 16, 12)
+    ctx.lineTo(STRIP_W - 16, stripH - 12)
+    ctx.stroke()
+    ctx.setLineDash([])
+  } else if (theme.edgeStyle === 'confetti') {
+    let color = 0
+    for (let y = 14; y <= stripH - 14; y += 22) {
+      ctx.fillStyle = CONFETTI_COLORS[color % CONFETTI_COLORS.length]!
+      const size = color % 2 === 0 ? 3.4 : 2.4
+      ctx.beginPath()
+      ctx.arc(15, y, size, 0, Math.PI * 2)
+      ctx.fill()
+      color++
+      ctx.fillStyle = CONFETTI_COLORS[color % CONFETTI_COLORS.length]!
+      ctx.beginPath()
+      ctx.arc(STRIP_W - 15, y + 11, size, 0, Math.PI * 2)
+      ctx.fill()
+      color++
     }
   } else {
     ctx.fillStyle = theme.edge
@@ -285,14 +436,13 @@ function wrapCaption(ctx: CanvasRenderingContext2D, text: string, maxWidth: numb
   return lines
 }
 
-/** Compose the classic photobooth strip onto a canvas. */
+/** Compose the classic photobooth strip onto a canvas — works for any
+    layout of 2, 4, 6 or 8 photos (both sides need the same count in couple mode). */
 export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement> {
-  const couple =
-    input.mode === 'couple' &&
-    !!input.nameB &&
-    !!input.photosB &&
-    input.photosB.filter(Boolean).length >= 4 &&
-    input.photosA.filter(Boolean).length >= 4
+  const countA = input.photosA.filter(Boolean).length
+  const countB = input.photosB?.filter(Boolean).length ?? 0
+  const couple = input.mode === 'couple' && !!input.nameB && !!input.photosB && countA >= 1 && countB >= 1
+  const count = Math.max(1, couple ? Math.min(countA, countB) : countA)
 
   const theme = THEMES[input.design ?? 'classic']
   const imgsA = await Promise.all(input.photosA.filter(Boolean).map(loadImage))
@@ -300,7 +450,7 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
 
   const photoH = couple ? COUPLE_PHOTO_H : SOLO_PHOTO_H
   const photosTop = HEADER_H + (couple ? NAMES_H : 0) + 6
-  const photosBlock = 4 * photoH + 3 * GAP
+  const photosBlock = count * photoH + (count - 1) * GAP
   const stripH = photosTop + photosBlock + FOOTER_H
 
   const canvas = document.createElement('canvas')
@@ -347,7 +497,7 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
 
   // photos
   if (theme.matte) {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < count; i++) {
       const y = photosTop + i * (photoH + GAP)
       if (couple && imgsB) {
         drawMatte(ctx, EDGE, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H)
@@ -357,13 +507,13 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
       }
     }
   }
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < count; i++) {
     const y = photosTop + i * (photoH + GAP)
     if (couple && imgsB) {
-      drawPhoto(ctx, imgsA[i], EDGE, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
-      drawPhoto(ctx, imgsB[i], EDGE + COUPLE_PHOTO_W + GAP, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
+      drawPhoto(ctx, imgsA[i]!, EDGE, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
+      drawPhoto(ctx, imgsB[i]!, EDGE + COUPLE_PHOTO_W + GAP, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
     } else {
-      drawPhoto(ctx, imgsA[i], EDGE, y, PHOTO_W, photoH, theme)
+      drawPhoto(ctx, imgsA[i]!, EDGE, y, PHOTO_W, photoH, theme)
     }
   }
 

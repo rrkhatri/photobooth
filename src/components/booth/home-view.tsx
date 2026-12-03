@@ -21,9 +21,9 @@ type Panel = 'pass' | 'live' | null
 type LivePanel = 'create' | 'join' | null
 
 const STEPS = [
-  { title: 'You take your four poses', detail: 'alone, whenever you feel like it' },
+  { title: 'Pick your layout, take your poses', detail: '2, 4, 6 or 8 shots — 4 by default' },
   { title: 'Send the booth link over', detail: 'they open it on any phone or laptop' },
-  { title: 'They finish their part', detail: 'your strip develops once both sides are done' },
+  { title: 'They match your vibe', detail: 'they see your photos while posing — the strip develops when both sides are done' },
 ]
 
 export function HomeView({
@@ -109,9 +109,9 @@ export function HomeView({
           Booth for Two
         </h1>
         <p className="mt-3 text-base text-stone-600 sm:text-lg">
-          A photobooth for long-distance love. Take your four poses, send the
-          booth link over, and your strip develops the moment you&apos;ve both
-          posed — no scheduling, no timezones.
+          A photobooth for long-distance love. Pick your layout — 2, 4, 6 or 8
+          poses — send the booth link over, and your strip develops the moment
+          you&apos;ve both posed — no scheduling, no timezones.
         </p>
       </div>
 
@@ -186,7 +186,7 @@ export function HomeView({
             <span>
               <span className="block font-semibold text-stone-900">Solo session</span>
               <span className="block text-sm text-stone-500">
-                Just you, four poses, one cute strip
+                Just you, 2–8 poses, one cute strip
               </span>
             </span>
           </span>
@@ -244,9 +244,10 @@ export function HomeView({
                     Start my part
                   </Button>
                   <p className="text-center text-xs text-stone-500">
-                    Four poses with a 5-second breather by default — you can change
-                    the timing right before the booth starts. Then you get a link
-                    to send to your person.
+                    2, 4, 6 or 8 poses — 4 by default, with a 5-second breather
+                    you can change. Pick the layout right before the booth
+                    starts, then get a link to send to your person. They&apos;ll see
+                    your photos while they pose, so they can match your vibe.
                   </p>
                 </div>
               ) : (

@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 
 // Status endpoint for a "pass the booth" session. While the partner hasn't
-// finished, only lightweight info is returned. Once both sides are done the
-// full photo sets come back so either partner (or anyone with the link) can
-// composite the finished strip.
+// finished, lightweight info is returned — plus the creator's photos, so the
+// partner can see the vibe they should match while taking their own part.
+// Once both sides are done the full photo sets come back so either partner
+// (or anyone with the link) can composite the finished strip.
 
 function normalizeCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
@@ -35,6 +36,8 @@ export async function GET(
         code: session.code,
         nameA: session.nameA,
         gapSeconds: session.gapSeconds,
+        shotCount: session.shotCount,
+        photosA: JSON.parse(session.photosA) as string[],
         createdAt: session.createdAt.toISOString(),
       })
     }
@@ -45,6 +48,7 @@ export async function GET(
       nameA: session.nameA,
       nameB: session.nameB,
       gapSeconds: session.gapSeconds,
+      shotCount: session.shotCount,
       photosA: JSON.parse(session.photosA) as string[],
       photosB: JSON.parse(session.photosB ?? '[]') as string[],
       createdAt: session.createdAt.toISOString(),

@@ -46,6 +46,7 @@ export default function BoothForTwoPage() {
   const [myName, setMyName] = useState('')
   const [ownPhotos, setOwnPhotos] = useState<string[]>([])
   const [ownGap, setOwnGap] = useState(5)
+  const [ownShots, setOwnShots] = useState(4)
   const [ownDone, setOwnDone] = useState(false)
   const [stripCtx, setStripCtx] = useState<StripContext | null>(null)
   const [round, setRound] = useState(0)
@@ -155,9 +156,10 @@ export default function BoothForTwoPage() {
     setView('booth')
   }
 
-  const handleBoothComplete = (photos: string[], gapSeconds: number) => {
+  const handleBoothComplete = (photos: string[], gapSeconds: number, shotCount: number) => {
     setOwnPhotos(photos)
     setOwnGap(gapSeconds)
+    setOwnShots(shotCount)
     setOwnDone(true)
   }
 
@@ -203,6 +205,7 @@ export default function BoothForTwoPage() {
             name: myName,
             photos: ownPhotos,
             gapSeconds: ownGap,
+            shotCount: ownShots,
           })
           if (cancelled) return
           if (response && response.ok) {
@@ -257,7 +260,7 @@ export default function BoothForTwoPage() {
     const delay = socket.partnerOnline ? 22000 : 1800
     const timer = setTimeout(finishSoloFallback, delay)
     return () => clearTimeout(timer)
-  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, myName, socket.roomCode])
+  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, ownShots, myName, socket.roomCode])
 
   /* The moment the partner finishes their part of a pass-the-booth session,
      the strip develops right here. */
@@ -348,6 +351,7 @@ export default function BoothForTwoPage() {
               partnerOnline={socket.partnerOnline}
               sessionRunning={socket.sessionRunning}
               sessionGap={socket.sessionGap}
+              sessionShotCount={socket.sessionShotCount}
               partnerPhotos={socket.partnerPhotos}
               socket={boothSocketApi}
               onComplete={handleBoothComplete}

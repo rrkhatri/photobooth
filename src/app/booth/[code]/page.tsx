@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, ChevronLeft, Heart, HeartHandshake, Loader2, SearchX } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, Heart, HeartHandshake, Loader2, SearchX, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -69,6 +69,45 @@ function buildStripContext(data: PassSessionComplete): StripContext {
     date: new Date(data.completedAt),
     roomCode: data.code,
   }
+}
+
+/** The creator's photos, shown to the partner before and during their part —
+    so they can improvise and match the vibe. */
+function VibePreview({ name, photos, shotCount }: { name: string; photos: string[]; shotCount: number }) {
+  const visible = photos.filter(Boolean)
+  if (visible.length === 0) return null
+  return (
+    <div className="mt-5 rounded-2xl border border-rose-100 bg-rose-50/60 p-4">
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-rose-600">
+        <Sparkles className="size-3.5" aria-hidden />
+        {name}&apos;s vibe — steal it or riff on it
+      </p>
+      <div className="mt-3 grid grid-cols-4 gap-2">
+        {Array.from({ length: shotCount }).map((_, index) => (
+          <div
+            key={index}
+            className="aspect-[4/3] w-full overflow-hidden rounded-lg border border-rose-200 bg-white"
+          >
+            {photos[index] ? (
+              <img
+                src={photos[index]}
+                alt={`${name}'s pose ${index + 1}`}
+                className="size-full object-cover"
+              />
+            ) : (
+              <div className="flex size-full items-center justify-center">
+                <div className="size-2 rounded-full bg-rose-200" />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2.5 text-xs text-stone-500">
+        Their photos stay on screen the whole time you&apos;re posing — match a pose,
+        mirror an energy, or do your own thing.
+      </p>
+    </div>
+  )
 }
 
 export default function BoothSessionPage() {
@@ -195,7 +234,7 @@ export default function BoothSessionPage() {
   )
 
   const handleBoothComplete = useCallback(
-    (photos: string[], _gapSeconds: number) => {
+    (photos: string[], _gapSeconds: number, _shotCount: number) => {
       setMyPhotos(photos)
       void submitPartnerPart(photos)
     },
@@ -275,13 +314,20 @@ export default function BoothSessionPage() {
                     {code}
                   </p>
                   <h1 className="font-display mt-4 text-2xl font-bold text-stone-900 sm:text-3xl">
-                    {title} left you four poses
+                    {title} left you {session.shotCount}{' '}
+                    {session.shotCount === 1 ? 'pose' : 'poses'}
                   </h1>
                   <p className="mt-2 text-sm text-stone-500">
                     No rush — take your part whenever you like. The strip finishes the moment
                     you&apos;re done.
                   </p>
                 </div>
+
+                <VibePreview
+                  name={session.nameA}
+                  photos={session.photosA ?? []}
+                  shotCount={session.shotCount}
+                />
 
                 <div className="mt-6 space-y-4">
                   <div className="space-y-2">
@@ -303,7 +349,8 @@ export default function BoothSessionPage() {
                     Start my part
                   </Button>
                   <p className="text-center text-xs text-stone-400">
-                    Four poses, {session.gapSeconds}{' '}
+                    {session.shotCount} {session.shotCount === 1 ? 'pose' : 'poses'},{' '}
+                    {session.gapSeconds}{' '}
                     {session.gapSeconds === 1 ? 'second' : 'seconds'} between shots — the same
                     pace {title} chose for this booth. You can tweak it before you start.
                   </p>
@@ -321,8 +368,10 @@ export default function BoothSessionPage() {
               partnerName={session.nameA}
               partnerOnline={false}
               sessionRunning={false}
-              partnerPhotos={[]}
+              partnerPhotos={session.photosA ?? []}
+              lockedShotCount={session.shotCount}
               initialGap={session.gapSeconds}
+              subtitle={`${session.nameA}'s photos are pinned on screen — match their vibe`}
               socket={NOOP_SOCKET}
               onComplete={handleBoothComplete}
               onExit={() => setPhase('join')}

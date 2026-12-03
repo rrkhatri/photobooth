@@ -2,17 +2,37 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CameraOff, ChevronLeft, Heart, Loader2, RefreshCw, Sparkles, Video, VideoOff } from 'lucide-react'
+import { CameraOff, ChevronLeft, Dices, Heart, Loader2, RefreshCw, Sparkles, Video, VideoOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { FILTERS, POSE_PROMPTS, SHOT_COUNT, filterCss, type BoothMode, DEFAULT_GAP_SECONDS, GAP_STORAGE_KEY, clampGapSeconds } from './types'
+import {
+  DEFAULT_FILTER_INTENSITY,
+  DEFAULT_GAP_SECONDS,
+  DEFAULT_SHOT_COUNT,
+  FILTERS,
+  FILTER_INTENSITY_STORAGE_KEY,
+  FILTER_STORAGE_KEY,
+  GAP_STORAGE_KEY,
+  MAX_FILTER_INTENSITY,
+  SHOT_COUNT_STORAGE_KEY,
+  clampGapSeconds,
+  clampShotCount,
+  filterCss,
+  isLayoutOption,
+  posePromptFor,
+  randomFilterId,
+  type BoothMode,
+  type LayoutOption,
+} from './types'
 import { renderDemoPhoto } from './demo'
 import { playShutter, playTick } from './audio'
 import { GapControl } from './gap-control'
+import { LayoutControl } from './layout-control'
 
 export interface BoothSocketApi {
-  startSession: (gapSeconds: number) => void
+  startSession: (gapSeconds: number, shotCount?: number) => void
   sendPhoto: (index: number, photo: string) => void
   sendComplete: () => void
   sendPreviewFrame: (frame: string) => void
@@ -29,12 +49,16 @@ interface BoothViewProps {
   partnerPhotos: string[]
   /** wait between shots broadcast by the partner who started (live mode) */
   sessionGap?: number | null
+  /** shot count broadcast by the partner who started (live mode) */
+  sessionShotCount?: number | null
+  /** fixed shot count — pass mode: the creator already picked this layout */
+  lockedShotCount?: number | null
   /** prefill the pace setting — pass mode uses the creator's chosen gap */
   initialGap?: number
   /** custom header subtitle (pass mode) */
   subtitle?: string | null
   socket: BoothSocketApi
-  onComplete: (photos: string[], gapSeconds: number) => void
+  onComplete: (photos: string[], gapSeconds: number, shotCount: number) => void
   onExit: () => void
 }
 
@@ -42,6 +66,19 @@ type CameraState = 'requesting' | 'ready' | 'denied' | 'unavailable'
 type Phase = 'idle' | 'running' | 'developing'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function readStoredNumber(key: string): number | null {
+  try {
+    const stored = localStorage.getItem(key)
+    if (stored !== null) {
+      const value = Number(stored)
+      if (Number.isFinite(value)) return value
+    }
+  } catch {
+    /* private mode etc. — not important */
+  }
+  return null
+}
 
 function PhotoSlot({ photo, label }: { photo?: string; label: string }) {
   return (
@@ -52,7 +89,6 @@ function PhotoSlot({ photo, label }: { photo?: string; label: string }) {
         }`}
       >
         {photo ? (
-           
           <img src={photo} alt={`${label} photo`} className="size-full object-cover" />
         ) : (
           <div className="flex size-full items-center justify-center">
@@ -72,6 +108,8 @@ export function BoothView({
   sessionRunning,
   partnerPhotos,
   sessionGap,
+  sessionShotCount,
+  lockedShotCount,
   initialGap,
   subtitle,
   socket,
@@ -82,6 +120,7 @@ export function BoothView({
   const pipRef = useRef<HTMLImageElement>(null)
   const runningRef = useRef(false)
   const filterIdRef = useRef('original')
+  const filterIntensityRef = useRef(1)
   const demoModeRef = useRef(false)
   const sessionStartedRef = useRef(false)
   const lastFrameAtRef = useRef(0)
@@ -103,12 +142,27 @@ export function BoothView({
     }
   }
   const [retryToken, setRetryToken] = useState(0)
-  const [filterId, setFilterId] = useState('original')
+  const [filterId, setFilterId] = useState(() => {
+    try {
+      const stored = localStorage.getItem(FILTER_STORAGE_KEY)
+      if (stored && FILTERS.some((f) => f.id === stored)) return stored
+    } catch {
+      /* ignore */
+    }
+    return 'original'
+  })
+  const [filterIntensity, setFilterIntensity] = useState(() => {
+    const stored = readStoredNumber(FILTER_INTENSITY_STORAGE_KEY)
+    if (stored !== null) return Math.min(MAX_FILTER_INTENSITY, Math.max(0, stored))
+    return DEFAULT_FILTER_INTENSITY
+  })
   const [phase, setPhase] = useState<Phase>('idle')
   const [countdown, setCountdown] = useState<number | null>(null)
   const [activePrompt, setActivePrompt] = useState<string | null>(null)
   const [flash, setFlash] = useState(false)
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null)
+  const [capturedVibe, setCapturedVibe] = useState<string | null>(null)
+  const [vibeIndex, setVibeIndex] = useState<number | null>(null)
   const [photos, setPhotos] = useState<string[]>([])
   const [previewOn, setPreviewOn] = useState(true)
   const [pipLive, setPipLive] = useState(false)
@@ -116,19 +170,27 @@ export function BoothView({
      Prefilled from the session (pass mode) or the last used value, default 5s. */
   const [gapSeconds, setGapSeconds] = useState(() => {
     if (initialGap) return clampGapSeconds(initialGap)
-    try {
-      const stored = localStorage.getItem(GAP_STORAGE_KEY)
-      if (stored !== null) return clampGapSeconds(Number(stored))
-    } catch {
-      /* ignore */
-    }
+    const stored = readStoredNumber(GAP_STORAGE_KEY)
+    if (stored !== null) return clampGapSeconds(stored)
     return DEFAULT_GAP_SECONDS
+  })
+  /* Photos per strip: 2, 4, 6 or 8. In pass mode the layout is locked to
+     whatever the creator picked; otherwise it's a free choice, remembered
+     from the last session, defaulting to the classic 4. */
+  const [shots, setShots] = useState<LayoutOption>(() => {
+    if (lockedShotCount && isLayoutOption(lockedShotCount)) return lockedShotCount
+    const stored = readStoredNumber(SHOT_COUNT_STORAGE_KEY)
+    if (stored !== null) return clampShotCount(stored)
+    return DEFAULT_SHOT_COUNT
   })
 
   filterIdRef.current = filterId
+  filterIntensityRef.current = filterIntensity
   demoModeRef.current = demoMode
   const gapRef = useRef(gapSeconds)
   gapRef.current = gapSeconds
+  const shotsRef = useRef(shots)
+  shotsRef.current = shots
 
   const changeGap = (value: number) => {
     const clamped = clampGapSeconds(value)
@@ -136,6 +198,40 @@ export function BoothView({
     gapRef.current = clamped
     try {
       localStorage.setItem(GAP_STORAGE_KEY, String(clamped))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const changeShots = (value: LayoutOption) => {
+    setShots(value)
+    shotsRef.current = value
+    try {
+      localStorage.setItem(SHOT_COUNT_STORAGE_KEY, String(value))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const selectFilter = (id: string) => {
+    setFilterId(id)
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, id)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const shuffleFilter = () => {
+    selectFilter(randomFilterId(filterId))
+  }
+
+  const changeIntensity = (value: number) => {
+    const clamped = Math.min(MAX_FILTER_INTENSITY, Math.max(0, value))
+    setFilterIntensity(clamped)
+    filterIntensityRef.current = clamped
+    try {
+      localStorage.setItem(FILTER_INTENSITY_STORAGE_KEY, String(clamped))
     } catch {
       /* ignore */
     }
@@ -210,7 +306,7 @@ export function BoothView({
       sh = vw / target
       sy = (vh - sh) / 2
     }
-    const css = filterCss(filterIdRef.current)
+    const css = filterCss(filterIdRef.current, filterIntensityRef.current)
     if (css && css !== 'none') ctx.filter = css
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 720, 540)
     ctx.restore()
@@ -223,12 +319,16 @@ export function BoothView({
     setPhase('running')
     setPhotos([])
     setCapturedPreview(null)
+    setCapturedVibe(null)
     try {
       const gap = gapRef.current
+      const shotCount = shotsRef.current
       const captured: string[] = []
-      for (let i = 0; i < SHOT_COUNT; i++) {
-        setActivePrompt(POSE_PROMPTS[i])
+      for (let i = 0; i < shotCount; i++) {
+        setActivePrompt(posePromptFor(i))
+        setVibeIndex(i)
         setCapturedPreview(null)
+        setCapturedVibe(null)
         // the configured wait between shots: a countdown you can pose to
         for (let n = gap; n >= 1; n--) {
           setCountdown(n)
@@ -252,18 +352,22 @@ export function BoothView({
         await sleep(150)
         setFlash(false)
         setCapturedPreview(photo)
+        // in pass mode, keep their matching shot next to yours for a compare
+        setCapturedVibe(partnerPhotos[i] ?? null)
         await sleep(1250)
         if (!runningRef.current) return
       }
       setCapturedPreview(null)
+      setCapturedVibe(null)
+      setVibeIndex(null)
       setActivePrompt(null)
       if (mode === 'couple') socket.sendComplete()
       setPhase('developing')
-      onComplete(captured, gap)
+      onComplete(captured, gap, shotCount)
     } finally {
       runningRef.current = false
     }
-  }, [mode, socket, onComplete])
+  }, [mode, socket, onComplete, partnerPhotos])
 
   const runSessionRef = useRef(runSession)
   useEffect(() => {
@@ -273,17 +377,21 @@ export function BoothView({
   useEffect(() => {
     if (sessionRunning && !sessionStartedRef.current) {
       sessionStartedRef.current = true
-      // our partner started on their phone — run at their broadcast pace
+      // our partner started on their phone — run at their broadcast pace + layout
       if (typeof sessionGap === 'number' && sessionGap >= 1) {
         setGapSeconds(sessionGap)
         gapRef.current = sessionGap
+      }
+      if (typeof sessionShotCount === 'number' && isLayoutOption(sessionShotCount)) {
+        setShots(sessionShotCount)
+        shotsRef.current = sessionShotCount
       }
       void runSessionRef.current()
     }
     if (!sessionRunning) {
       sessionStartedRef.current = false
     }
-  }, [sessionRunning, sessionGap])
+  }, [sessionRunning, sessionGap, sessionShotCount])
 
   useEffect(() => {
     return () => {
@@ -302,7 +410,7 @@ export function BoothView({
       }
     })
     return () => socket.setFrameHandler(null)
-     
+
   }, [socket])
 
   useEffect(() => {
@@ -348,8 +456,8 @@ export function BoothView({
   const handleStart = () => {
     if (!startEnabled) return
     if (mode === 'couple') {
-      // tapping start broadcasts this pace to both phones
-      socket.startSession(gapRef.current)
+      // tapping start broadcasts this pace + layout to both phones
+      socket.startSession(gapRef.current, shotsRef.current)
     } else {
       void runSession()
     }
@@ -357,7 +465,10 @@ export function BoothView({
 
   const cameraReady = cameraState === 'ready'
   const showStageOverlay = !demoMode && !cameraReady
-  const currentFilterCss = filterCss(filterId)
+  const currentFilterCss = filterCss(filterId, filterIntensity)
+  const vibePhoto =
+    mode === 'pass' && vibeIndex !== null ? (partnerPhotos[vibeIndex] ?? null) : null
+  const hasVibePhotos = mode === 'pass' && partnerPhotos.some(Boolean)
 
   return (
     <div className="mx-auto max-w-md py-6">
@@ -397,7 +508,7 @@ export function BoothView({
               {subtitle ??
                 (partnerName
                   ? `${partnerName} finished their part — now you`
-                  : 'Four poses, then share the booth')}
+                  : `${shots} poses, then share the booth`)}
             </p>
           ) : null}
         </div>
@@ -529,6 +640,32 @@ export function BoothView({
           )}
         </AnimatePresence>
 
+        {/* their vibe — the creator's matching shot, visible while you pose */}
+        <AnimatePresence>
+          {vibePhoto && phase === 'running' && (
+            <motion.div
+              key={vibePhoto}
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="absolute bottom-3 left-3"
+            >
+              <div className="relative w-24 overflow-hidden rounded-xl border-2 border-white/90 bg-rose-100 shadow-lg sm:w-28">
+                <div className="aspect-[4/3] w-full">
+                  <img
+                    src={vibePhoto}
+                    alt={`${partnerName ?? 'Your partner'}'s pose for this shot`}
+                    className="size-full object-cover"
+                  />
+                </div>
+                <span className="absolute left-1.5 top-1.5 rounded-full bg-stone-950/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white">
+                  match {partnerName ?? 'them'}
+                </span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* shutter flash */}
         <AnimatePresence>
           {flash && (
@@ -543,7 +680,7 @@ export function BoothView({
           )}
         </AnimatePresence>
 
-        {/* captured photo pause */}
+        {/* captured photo pause — with their matching shot for a quick compare */}
         <AnimatePresence>
           {capturedPreview && (
             <motion.div
@@ -553,12 +690,25 @@ export function BoothView({
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-stone-950/90 p-4"
             >
-              { }
               <img
                 src={capturedPreview}
                 alt="Just captured"
                 className="size-full rounded-xl object-contain"
               />
+              {capturedVibe && (
+                <div className="absolute right-4 top-4 w-20 overflow-hidden rounded-lg border-2 border-white/80 shadow-lg sm:w-24">
+                  <div className="aspect-[4/3] w-full">
+                    <img
+                      src={capturedVibe}
+                      alt={`${partnerName ?? 'Your partner'}'s matching shot`}
+                      className="size-full object-cover"
+                    />
+                  </div>
+                  <span className="block bg-stone-950/70 py-0.5 text-center text-[9px] font-semibold uppercase tracking-wide text-white">
+                    theirs
+                  </span>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -568,7 +718,6 @@ export function BoothView({
           <div className="absolute bottom-3 right-3">
             <div className="relative w-24 overflow-hidden rounded-xl border-2 border-white/90 bg-rose-100 shadow-lg sm:w-28">
               <div className="aspect-[4/3] w-full">
-                { }
                 <img
                   ref={pipRef}
                   alt={`Live preview of ${partnerName ?? 'your partner'}`}
@@ -608,25 +757,27 @@ export function BoothView({
         )}
       </div>
 
-      {/* progress */}
+      {/* progress — your shots, plus the creator's vibe rail in pass mode */}
       <div className="mt-4 flex items-start justify-center gap-6">
         <div>
           <p className="mb-1.5 text-center text-xs font-medium uppercase tracking-wide text-stone-400">
             You
           </p>
           <div className="flex gap-2">
-            {Array.from({ length: SHOT_COUNT }).map((_, index) => (
+            {Array.from({ length: shots }).map((_, index) => (
               <PhotoSlot key={index} photo={photos[index]} label="your" />
             ))}
           </div>
         </div>
-        {mode === 'couple' && (
+        {(mode === 'couple' || hasVibePhotos) && (
           <div>
             <p className="mb-1.5 text-center text-xs font-medium uppercase tracking-wide text-stone-400">
-              {partnerName ?? 'Partner'}
+              {mode === 'pass'
+                ? `${partnerName ?? 'Partner'} · their vibe`
+                : partnerName ?? 'Partner'}
             </p>
             <div className="flex gap-2">
-              {Array.from({ length: SHOT_COUNT }).map((_, index) => (
+              {Array.from({ length: shots }).map((_, index) => (
                 <PhotoSlot key={index} photo={partnerPhotos[index]} label="partner" />
               ))}
             </div>
@@ -636,33 +787,79 @@ export function BoothView({
 
       {/* filters */}
       <div className="mt-5">
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-stone-400">Filter</p>
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-xs font-medium uppercase tracking-wide text-stone-400">Filter</p>
+          <button
+            type="button"
+            onClick={shuffleFilter}
+            disabled={phase === 'running'}
+            className="flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-600 transition-colors hover:border-rose-300 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Dices className="size-3.5" aria-hidden />
+            Surprise me
+          </button>
+        </div>
         <div className="flex gap-2 overflow-x-auto pb-1">
           {FILTERS.map((filter) => (
             <button
               key={filter.id}
               type="button"
-              onClick={() => setFilterId(filter.id)}
+              onClick={() => selectFilter(filter.id)}
               disabled={phase === 'running'}
-              className={`shrink-0 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors ${
+              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
                 filterId === filter.id
                   ? 'border-rose-600 bg-rose-600 text-white'
                   : 'border-stone-200 bg-white text-stone-600 hover:border-rose-300 hover:text-rose-600'
               } ${phase === 'running' ? 'opacity-50' : ''}`}
               aria-pressed={filterId === filter.id}
             >
+              <span
+                className="size-3.5 shrink-0 rounded-full border border-black/10"
+                style={{ background: filter.swatch }}
+                aria-hidden
+              />
               {filter.name}
             </button>
           ))}
         </div>
+        {filterId !== 'original' && (
+          <div className="mt-2.5 flex items-center gap-3 rounded-xl border border-rose-100 bg-white/70 px-3 py-2">
+            <span className="shrink-0 text-xs font-medium text-stone-500">Strength</span>
+            <Slider
+              value={[filterIntensity]}
+              min={0}
+              max={1.3}
+              step={0.05}
+              onValueChange={(value) => changeIntensity(value[0] ?? 1)}
+              disabled={phase === 'running'}
+              aria-label="Filter strength"
+              className="flex-1"
+            />
+            <span className="w-10 shrink-0 text-right text-xs font-semibold tabular-nums text-stone-600">
+              {Math.round(filterIntensity * 100)}%
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* gap setting — configured before the capturing starts */}
+      {/* session settings — configured before the capturing starts */}
       {phase === 'idle' && (
-        <div className="mt-5 rounded-2xl border border-rose-100 bg-white/70 p-4">
+        <div className="mt-5 space-y-4 rounded-2xl border border-rose-100 bg-white/70 p-4">
+          <LayoutControl
+            value={shots}
+            onChange={changeShots}
+            locked={!!lockedShotCount}
+            hint={
+              lockedShotCount
+                ? undefined
+                : mode === 'couple' && partnerOnline
+                  ? 'Whoever taps start sets the layout on both phones.'
+                  : undefined
+            }
+          />
           <GapControl gap={gapSeconds} onChange={changeGap} />
           {mode === 'couple' && partnerOnline && (
-            <p className="mt-2 text-xs text-stone-400">
+            <p className="text-xs text-stone-400">
               Whoever taps start sets this pace on both phones.
             </p>
           )}
@@ -703,13 +900,16 @@ export function BoothView({
       </Button>
       {mode === 'couple' && partnerOnline && phase === 'idle' && (
         <p className="mt-2 text-center text-xs text-stone-500">
-          One tap starts the same {gapSeconds}-second countdown on both phones.
+          One tap starts the same {gapSeconds}-second countdown on both phones — {shots}{' '}
+          {shots === 1 ? 'pose' : 'poses'} each.
         </p>
       )}
       {mode === 'pass' && phase === 'idle' && (
         <p className="mt-2 text-center text-xs text-stone-500">
-          Four poses with {gapSeconds}-second breathers — you&apos;ll get a link for your
-          partner right after.
+          {shots} {shots === 1 ? 'pose' : 'poses'} with {gapSeconds}-second breathers —{' '}
+          {hasVibePhotos
+            ? `${partnerName ?? 'your partner'}'s photos stay on screen so you can match their vibe.`
+            : "you'll get a link for your partner right after."}
         </p>
       )}
     </div>

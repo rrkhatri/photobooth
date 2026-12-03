@@ -25,6 +25,8 @@ interface Partner {
 
 interface SessionState {
   photos: Map<string, { name: string; photos: (string | null)[]; done: boolean }>
+  /** how many photos this session's strip holds: 2, 4, 6 or 8 */
+  shotCount: number
 }
 
 interface Room {
@@ -105,27 +107,30 @@ io.on('connection', (socket) => {
     cb?.({ ok: true, partnerName: target.host.name })
   })
 
-  socket.on('session:start', (data?: { gapSeconds?: number } | null) => {
+  socket.on('session:start', (data?: { gapSeconds?: number; shotCount?: number } | null) => {
     if (!room || role !== 'host' && role !== 'guest') return
     if (!room.guest || room.activeSession) return
-    // The partner who taps start sets the pace for both phones.
+    // The partner who taps start sets the pace + layout for both phones.
     const raw = Math.round(Number(data?.gapSeconds))
     const gapSeconds = Number.isFinite(raw) ? Math.min(30, Math.max(1, raw)) : 5
+    const rawShots = Math.round(Number(data?.shotCount))
+    const shotCount = [2, 4, 6, 8].includes(rawShots) ? rawShots : 4
     room.activeSession = true
-    room.session = { photos: new Map() }
-    io.to(room.code).emit('session:begin', { gapSeconds })
-    console.log(`[session] booth ${room.code} session started (${gapSeconds}s between shots)`)
+    room.session = { photos: new Map(), shotCount }
+    io.to(room.code).emit('session:begin', { gapSeconds, shotCount })
+    console.log(`[session] booth ${room.code} session started (${gapSeconds}s between shots, ${shotCount} photos)`)
   })
 
   socket.on('photo:captured', (data: { index: number; photo: string }) => {
     if (!room || !room.session) return
-    const index = Math.max(0, Math.min(3, Number(data?.index) || 0))
+    const shotCount = room.session.shotCount
+    const index = Math.max(0, Math.min(shotCount - 1, Number(data?.index) || 0))
     const photo = String(data?.photo ?? '')
     if (!photo) return
     const self = room.guest && room.guest.socketId === socket.id ? room.guest : room.host
     let entry = room.session.photos.get(socket.id)
     if (!entry) {
-      entry = { name: self.name, photos: [null, null, null, null], done: false }
+      entry = { name: self.name, photos: new Array(shotCount).fill(null), done: false }
       room.session.photos.set(socket.id, entry)
     }
     entry.photos[index] = photo
@@ -134,9 +139,10 @@ io.on('connection', (socket) => {
 
   socket.on('session:complete', () => {
     if (!room || !room.session || !room.guest) return
+    const shotCount = room.session.shotCount
     const self = room.session.photos.get(socket.id)
     if (self) self.done = true
-    else room.session.photos.set(socket.id, { name: '', photos: [null, null, null, null], done: true })
+    else room.session.photos.set(socket.id, { name: '', photos: new Array(shotCount).fill(null), done: true })
 
     const hostEntry = room.session.photos.get(room.host.socketId)
     const guestEntry = room.session.photos.get(room.guest.socketId)

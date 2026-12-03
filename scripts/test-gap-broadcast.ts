@@ -1,4 +1,4 @@
-/** Quick check: session:start now broadcasts gapSeconds in session:begin */
+/** Quick check: session:start broadcasts gapSeconds + shotCount in session:begin */
 import { io } from 'socket.io-client'
 
 const A = io('http://localhost:3003', { transports: ['websocket'] })
@@ -16,12 +16,18 @@ A.emit('room:create', { name: 'Rohan' }, (res: { ok: boolean; roomCode?: string 
   if (!res.ok || !res.roomCode) return done(false, 'create failed')
   B.emit('room:join', { code: res.roomCode, name: 'Priya' }, (join: { ok: boolean }) => {
     if (!join.ok) return done(false, 'join failed')
-    B.on('session:begin', (data?: { gapSeconds?: number }) => {
+    B.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number }) => {
       const gap = data?.gapSeconds
-      if (gap === 8) done(true, `session:begin broadcast gapSeconds=${gap}`)
-      else done(false, `expected gapSeconds=8, got ${JSON.stringify(data)}`)
+      const shots = data?.shotCount
+      if (gap === 8 && shots === 6)
+        done(true, `session:begin broadcast gapSeconds=${gap}, shotCount=${shots}`)
+      else
+        done(
+          false,
+          `expected gapSeconds=8 shotCount=6, got ${JSON.stringify(data)}`,
+        )
     })
-    A.emit('session:start', { gapSeconds: 8 })
+    A.emit('session:start', { gapSeconds: 8, shotCount: 6 })
   })
 })
 

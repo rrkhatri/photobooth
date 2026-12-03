@@ -89,44 +89,39 @@ async function main() {
   host.emit('preview:frame', { frame: 'data:image/jpeg,test' })
   check('preview frame relayed', await withTimeout(frameReceived, 3000, 'preview relay'))
 
-  // 5. host starts the session — both must get session:begin
+  // 5. host starts the session — both must get session:begin with gap + layout
   const hostBegin = new Promise<boolean>((resolve) =>
     host.once('session:begin', () => resolve(true)),
   )
   const guestBegin = new Promise<boolean>((resolve) =>
     guest.once('session:begin', () => resolve(true)),
   )
-  host.emit('session:start')
+  host.emit('session:start', { gapSeconds: 5, shotCount: 6 })
   check('host got session:begin', await withTimeout(hostBegin, 3000, 'host begin'))
   check('guest got session:begin', await withTimeout(guestBegin, 3000, 'guest begin'))
 
-  // 6. photo relay — host photo 0 goes to guest
+  // 6. photo relay — host photo 5 (six-photo layout) goes to guest
   const guestGotPhoto = new Promise<string>((resolve) => {
     guest.once('partner:photo', (d: { index: number; photo: string }) =>
       resolve(`${d.index}:${d.photo}`),
     )
   })
-  host.emit('photo:captured', { index: 0, photo: 'HOST-PHOTO-0' })
+  host.emit('photo:captured', { index: 5, photo: 'HOST-PHOTO-5' })
   check(
-    'photo relayed to partner',
-    (await withTimeout(guestGotPhoto, 3000, 'photo relay')) === '0:HOST-PHOTO-0',
+    'photo index 5 relayed to partner (6-photo layout)',
+    (await withTimeout(guestGotPhoto, 3000, 'photo relay')) === '5:HOST-PHOTO-5',
   )
 
-  // 7. both complete with 4 photos → session:couple to both
-  const hostCouple = new Promise<{ a: { name: string }; b: { name: string } }>((resolve) => {
-    host.once('session:couple', (d: { a: { name: string }; b: { name: string } }) => resolve(d))
+  // 7. both complete with 6 photos → session:couple to both
+  const hostCouple = new Promise<{ a: { name: string; photos: string[] }; b: { name: string; photos: string[] } }>((resolve) => {
+    host.once('session:couple', (d: { a: { name: string; photos: string[] }; b: { name: string; photos: string[] } }) => resolve(d))
   })
-  const guestCouple = new Promise<{ a: { name: string }; b: { name: string } }>((resolve) => {
-    guest.once('session:couple', (d: { a: { name: string }; b: { name: string } }) => resolve(d))
+  const guestCouple = new Promise<{ a: { name: string; photos: string[] }; b: { name: string; photos: string[] } }>((resolve) => {
+    guest.once('session:couple', (d: { a: { name: string; photos: string[] }; b: { name: string; photos: string[] } }) => resolve(d))
   })
-  host.emit('photo:captured', { index: 1, photo: 'H1' })
-  host.emit('photo:captured', { index: 2, photo: 'H2' })
-  host.emit('photo:captured', { index: 3, photo: 'H3' })
+  for (let i = 0; i < 6; i++) host.emit('photo:captured', { index: i, photo: `H${i}` })
   host.emit('session:complete')
-  guest.emit('photo:captured', { index: 0, photo: 'G0' })
-  guest.emit('photo:captured', { index: 1, photo: 'G1' })
-  guest.emit('photo:captured', { index: 2, photo: 'G2' })
-  guest.emit('photo:captured', { index: 3, photo: 'G3' })
+  for (let i = 0; i < 6; i++) guest.emit('photo:captured', { index: i, photo: `G${i}` })
   guest.emit('session:complete')
 
   const coupleFromHost = await withTimeout(hostCouple, 4000, 'host session:couple')
@@ -137,6 +132,11 @@ async function main() {
       coupleFromHost.b.name === 'Noah' &&
       coupleFromGuest.a.name === 'Ava' &&
       coupleFromGuest.b.name === 'Noah',
+  )
+  check(
+    'couple data carries 6 photos per side',
+    coupleFromHost.a.photos.length === 6 && coupleFromHost.b.photos.length === 6 &&
+      coupleFromHost.b.photos[5] === 'G5',
   )
 
   // 8. guest disconnects → host notified

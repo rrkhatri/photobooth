@@ -86,7 +86,7 @@ export function ShareView({
     try {
       await navigator.share({
         title: 'Booth for Two',
-        text: 'Our photobooth is waiting for your four poses',
+        text: 'Our photobooth is waiting for your poses — match my vibe!',
         url: link,
       })
     } catch {
@@ -101,7 +101,7 @@ export function ShareView({
           <span className="relative inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
           <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
         </span>
-        Your four poses are saved
+        Your poses are saved
       </div>
 
       <h1 className="font-display mt-5 text-3xl font-bold tracking-tight text-stone-900 sm:text-4xl">
@@ -183,7 +183,7 @@ export function ShareView({
         </motion.div>
       </div>
       <p className="font-display mt-4 text-lg font-semibold text-stone-800">
-        Waiting for their four poses…
+        Waiting for their poses…
       </p>
       <p className="mt-1 text-sm text-stone-500">
         Leave this page open — it notices on its own. Or come back any time via

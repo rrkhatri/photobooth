@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { io, type Socket } from 'socket.io-client'
-import { clampGapSeconds, type CoupleData } from './types'
+import { clampGapSeconds, clampShotCount, type CoupleData } from './types'
 
 export interface CreateRoomResult {
   ok: boolean
@@ -45,6 +45,7 @@ export function useBoothSocket() {
   const [partnerOnline, setPartnerOnline] = useState(false)
   const [sessionRunning, setSessionRunning] = useState(false)
   const [sessionGap, setSessionGap] = useState<number | null>(null)
+  const [sessionShotCount, setSessionShotCount] = useState<number | null>(null)
   const [partnerPhotos, setPartnerPhotos] = useState<string[]>([])
   const [coupleData, setCoupleData] = useState<CoupleData | null>(null)
 
@@ -83,10 +84,11 @@ export function useBoothSocket() {
       setPartnerPhotos([])
       handlersRef.current.onPartnerLeft?.()
     })
-    socket.on('session:begin', (data?: { gapSeconds?: number }) => {
+    socket.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number }) => {
       setSessionRunning(true)
-      // whoever started picks the pace for both phones
+      // whoever started picks the pace + layout for both phones
       setSessionGap(data?.gapSeconds ? clampGapSeconds(data.gapSeconds) : null)
+      setSessionShotCount(data?.shotCount ? clampShotCount(data.shotCount) : null)
       setCoupleData(null)
       setPartnerPhotos([])
       handlersRef.current.onSessionBegin?.()
@@ -182,8 +184,8 @@ export function useBoothSocket() {
     [ensureSocket, withAckTimeout],
   )
 
-  const startSession = useCallback((gapSeconds: number) => {
-    socketRef.current?.emit('session:start', { gapSeconds })
+  const startSession = useCallback((gapSeconds: number, shotCount?: number) => {
+    socketRef.current?.emit('session:start', { gapSeconds, shotCount })
   }, [])
 
   const sendPhoto = useCallback((index: number, photo: string) => {
@@ -202,6 +204,7 @@ export function useBoothSocket() {
   const resetSession = useCallback(() => {
     setSessionRunning(false)
     setSessionGap(null)
+    setSessionShotCount(null)
     setPartnerPhotos([])
     setCoupleData(null)
   }, [])
@@ -217,6 +220,7 @@ export function useBoothSocket() {
     setPartnerOnline(false)
     setSessionRunning(false)
     setSessionGap(null)
+    setSessionShotCount(null)
     setPartnerPhotos([])
     setCoupleData(null)
   }, [])
@@ -236,6 +240,7 @@ export function useBoothSocket() {
     partnerOnline,
     sessionRunning,
     sessionGap,
+    sessionShotCount,
     partnerPhotos,
     coupleData,
     createRoom,
