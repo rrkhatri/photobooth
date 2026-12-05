@@ -60,8 +60,12 @@ SET `hardExpiresAt` = DATE_ADD(`createdAt`, INTERVAL 24 HOUR)
 WHERE `hardExpiresAt` IS NULL;
 
 ALTER TABLE `BoothSession`
-    MODIFY `hardExpiresAt` DATETIME(3) NOT NULL,
-    ADD INDEX `BoothSession_expiresAt_idx`(`expiresAt`),
+    MODIFY `hardExpiresAt` DATETIME(3) NOT NULL;
+
+ALTER TABLE `BoothSession`
+    ADD INDEX `BoothSession_expiresAt_idx`(`expiresAt`);
+
+ALTER TABLE `BoothSession`
     ADD INDEX `BoothSession_hardExpiresAt_idx`(`hardExpiresAt`);
 
 -- AlterTable: legacy inline image columns become optional (deprecated).
