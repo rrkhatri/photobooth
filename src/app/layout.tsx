@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     "Pick your layout — 2, 4, 6 or 8 poses — send the booth link to your long-distance partner, and your photo strip develops the moment you've both posed — no need to be online at the same time.",
   keywords: ["photobooth", "long distance", "couples", "photo strip", "LDR"],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: "/favicon.svg",
   },
   openGraph: {
     title: "Booth for Two",

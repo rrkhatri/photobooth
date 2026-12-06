@@ -43,12 +43,18 @@ export async function GET(
       include: { session: { select: { expiresAt: true, hardExpiresAt: true } } },
     })
     if (!photo || photo.deletedAt) {
-      return NextResponse.json({ error: 'This photo is no longer available.' }, { status: 410 })
+      return NextResponse.json(
+        { error: 'This photo is no longer available.' },
+        { status: 410, headers: { 'Cache-Control': 'no-store' } },
+      )
     }
 
     // Expired but not yet swept by the cleanup pass — refuse immediately.
     if (isExpired({ ...photo, session: photo.session })) {
-      return NextResponse.json({ error: 'This photo has expired.' }, { status: 410 })
+      return NextResponse.json(
+        { error: 'This photo has expired.' },
+        { status: 410, headers: { 'Cache-Control': 'no-store' } },
+      )
     }
 
     let body: ReadableStream<Uint8Array>
@@ -56,7 +62,19 @@ export async function GET(
       body = await getPhoto({ backend: photo.storage as 'local' | 's3', path: photo.path })
     } catch (error) {
       if (error instanceof PhotoNotFoundError) {
-        return NextResponse.json({ error: 'This photo is no longer available.' }, { status: 404 })
+        // Live row but missing file: a storage integrity problem (photo
+        // storage not persistent across restarts, or objects removed).
+        // Log loudly so operators see the real cause — strips cannot
+        // develop on devices that haven't cached the photo yet.
+        console.error(
+          `[storage] photo file missing for live row ${photo.id} ` +
+            `(${photo.storage}:${photo.path}) — is PHOTO_STORAGE_DIR on a persistent volume / ` +
+            'the bucket intact? See DEPLOYMENT.md',
+        )
+        return NextResponse.json(
+          { error: 'This photo is no longer available.' },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } },
+        )
       }
       throw error
     }

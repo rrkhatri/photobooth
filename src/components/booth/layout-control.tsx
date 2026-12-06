@@ -79,7 +79,7 @@ export function LayoutControl({ value, onChange, disabled, locked, hint }: Layou
       <p className="mt-1.5 text-xs text-stone-400">
         {hint ??
           (locked
-            ? `This strip takes ${value} ${value === 1 ? 'photo' : 'photos'} — the same layout your partner picked.`
+            ? `This strip takes ${value} photos — the same layout your partner picked.`
             : 'How many poses the strip holds — 2, 4, 6 or 8. Default 4.')}
       </p>
     </div>

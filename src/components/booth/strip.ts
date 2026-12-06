@@ -1,4 +1,5 @@
-import type { BoothMode, CardDesignId } from './types'
+import type { BoothMode, CardDesignId, SpacingId } from './types'
+import { spacingGap } from './types'
 
 export interface StripInput {
   mode: BoothMode
@@ -12,6 +13,8 @@ export interface StripInput {
   date: Date
   /** which card design to print the strip on */
   design?: CardDesignId
+  /** space between the two photo columns (couple strips only) */
+  spacing?: SpacingId
 }
 
 const SUPERSAMPLE = 2
@@ -20,8 +23,6 @@ const EDGE = 34 // content margin, leaves room for the sprocket holes
 const GAP = 12
 const PHOTO_W = STRIP_W - EDGE * 2 // 452
 const SOLO_PHOTO_H = Math.round((PHOTO_W * 3) / 4) // 339
-const COUPLE_PHOTO_W = Math.floor((PHOTO_W - GAP) / 2) // 220
-const COUPLE_PHOTO_H = Math.round((COUPLE_PHOTO_W * 3) / 4) // 165
 const HEADER_H = 54
 const NAMES_H = 24
 const FOOTER_H = 118
@@ -224,6 +225,35 @@ const THEMES: Record<CardDesignId, CardTheme> = {
 /** Decoded-photo cache — makes card-design switches render instantly. */
 const imageCache = new Map<string, HTMLImageElement>()
 
+/** Why a photo could not be loaded for the strip. */
+export type PhotoLoadFailure = 'expired' | 'missing' | 'network'
+
+export class PhotoLoadError extends Error {
+  reason: PhotoLoadFailure
+  constructor(reason: PhotoLoadFailure, message: string) {
+    super(message)
+    this.reason = reason
+  }
+}
+
+/** After an <img> fails, ask the photo route why (it explains itself in JSON). */
+async function classifyPhotoFailure(src: string): Promise<PhotoLoadFailure> {
+  try {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 5000)
+    try {
+      const response = await fetch(src, { cache: 'no-store', signal: controller.signal })
+      if (response.status === 410) return 'expired'
+      if (response.status === 404) return 'missing'
+      return 'network'
+    } finally {
+      clearTimeout(timeout)
+    }
+  } catch {
+    return 'network'
+  }
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   const cached = imageCache.get(src)
   if (cached) return Promise.resolve(cached)
@@ -239,7 +269,22 @@ function loadImage(src: string): Promise<HTMLImageElement> {
       imageCache.set(src, img)
       resolve(img)
     }
-    img.onerror = () => reject(new Error('Could not load a photo for the strip'))
+    img.onerror = () => {
+      // Ask the server what happened, so the UI can say something honest
+      // (photos expired vs missing from storage vs a network hiccup).
+      void classifyPhotoFailure(src).then((reason) =>
+        reject(
+          new PhotoLoadError(
+            reason,
+            reason === 'expired'
+              ? "This booth's photos have expired and were removed."
+              : reason === 'missing'
+                ? 'Some photos are missing from the server storage.'
+                : 'Could not load a photo for the strip.',
+          ),
+        ),
+      )
+    }
     img.src = src
   })
 }
@@ -449,12 +494,16 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
   const countB = input.photosB?.filter(Boolean).length ?? 0
   const couple = input.mode === 'couple' && !!input.nameB && !!input.photosB && countA >= 1 && countB >= 1
   const count = Math.max(1, couple ? Math.min(countA, countB) : countA)
+  // couple layout: photo width follows the chosen space between the columns
+  const coupleGap = couple ? spacingGap(input.spacing ?? 'classic') : 0
+  const couplePhotoW = Math.floor((PHOTO_W - coupleGap) / 2)
+  const couplePhotoH = Math.round((couplePhotoW * 3) / 4)
 
   const theme = THEMES[input.design ?? 'classic']
   const imgsA = await Promise.all(input.photosA.filter(Boolean).map(loadImage))
   const imgsB = couple ? await Promise.all(input.photosB!.filter(Boolean).map(loadImage)) : null
 
-  const photoH = couple ? COUPLE_PHOTO_H : SOLO_PHOTO_H
+  const photoH = couple ? couplePhotoH : SOLO_PHOTO_H
   const photosTop = HEADER_H + (couple ? NAMES_H : 0) + 6
   const photosBlock = count * photoH + (count - 1) * GAP
   const stripH = photosTop + photosBlock + FOOTER_H
@@ -496,8 +545,8 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
     ctx.font = '500 14px "Segoe UI", "Helvetica Neue", Arial, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(input.nameA, EDGE + COUPLE_PHOTO_W / 2, HEADER_H + 14)
-    ctx.fillText(input.nameB!, EDGE + COUPLE_PHOTO_W + GAP + COUPLE_PHOTO_W / 2, HEADER_H + 14)
+    ctx.fillText(input.nameA, EDGE + couplePhotoW / 2, HEADER_H + 14)
+    ctx.fillText(input.nameB!, EDGE + couplePhotoW + coupleGap + couplePhotoW / 2, HEADER_H + 14)
     ctx.restore()
   }
 
@@ -506,8 +555,8 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
     for (let i = 0; i < count; i++) {
       const y = photosTop + i * (photoH + GAP)
       if (couple && imgsB) {
-        drawMatte(ctx, EDGE, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H)
-        drawMatte(ctx, EDGE + COUPLE_PHOTO_W + GAP, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H)
+        drawMatte(ctx, EDGE, y, couplePhotoW, couplePhotoH)
+        drawMatte(ctx, EDGE + couplePhotoW + coupleGap, y, couplePhotoW, couplePhotoH)
       } else {
         drawMatte(ctx, EDGE, y, PHOTO_W, photoH)
       }
@@ -516,8 +565,8 @@ export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement>
   for (let i = 0; i < count; i++) {
     const y = photosTop + i * (photoH + GAP)
     if (couple && imgsB) {
-      drawPhoto(ctx, imgsA[i]!, EDGE, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
-      drawPhoto(ctx, imgsB[i]!, EDGE + COUPLE_PHOTO_W + GAP, y, COUPLE_PHOTO_W, COUPLE_PHOTO_H, theme)
+      drawPhoto(ctx, imgsA[i]!, EDGE, y, couplePhotoW, couplePhotoH, theme)
+      drawPhoto(ctx, imgsB[i]!, EDGE + couplePhotoW + coupleGap, y, couplePhotoW, couplePhotoH, theme)
     } else {
       drawPhoto(ctx, imgsA[i]!, EDGE, y, PHOTO_W, photoH, theme)
     }

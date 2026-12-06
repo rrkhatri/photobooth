@@ -418,3 +418,31 @@ python3 scripts/test-pass-flow.py            # pass-the-booth REST flow
   that never keep a process alive (e.g. Vercel functions). There, use
   S3 storage + an external cron running `scripts/cleanup-once.ts`, or a
   bucket lifecycle rule.
+
+---
+
+## 11. Troubleshooting
+
+### The finished strip shows "Something went wrong — try again"
+
+The finished strip is composited in the browser from photos served through
+`/api/photos/<id>`. When that error appears, the browser console shows a
+`PhotoLoadError` with the actual reason:
+
+- **"This booth's photos have expired and were removed."** — normal behavior:
+  photos are deleted `SESSION_TTL_MINUTES` (default 15) after both devices
+  have viewed the finished strip.
+- **"Some photos are missing from the server storage."** — the database rows
+  exist but the photo files are gone. The server log then shows
+  `[storage] photo file missing for live row …`. Typical causes:
+  - `PHOTO_STORAGE_DIR` is not on a **persistent volume** — files written to
+    the container filesystem are lost on every restart or redeploy (Railway
+    and Render containers are ephemeral by default).
+  - The app runs **multiple instances** with local storage — every instance
+    only sees its own files. Mount shared storage or switch to S3 mode.
+  - The storage directory lives somewhere a rebuild wipes (e.g. inside
+    `.next/`).
+  Fix: point `PHOTO_STORAGE_DIR` at an absolute path on a persistent volume,
+  or configure the S3 backend (see the photo storage section above).
+- **"Could not load a photo for the strip."** — a network hiccup; the
+  "Try again" button on the error re-attempts the render.

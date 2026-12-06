@@ -333,3 +333,37 @@ export function isCardDesignId(value: string): value is CardDesignId {
 
 /** The localStorage key remembering the last chosen card design */
 export const CARD_DESIGN_STORAGE_KEY = 'booth-card-design'
+
+/* ---------- photo spacing (couple strips) ---------- */
+
+/** Space between your photo column and your partner's, on the finished strip */
+export type SpacingId = 'snug' | 'classic' | 'roomy' | 'apart'
+
+export interface SpacingDef {
+  id: SpacingId
+  name: string
+  /** horizontal gap between the two photo columns, in strip px (strip is 520 wide) */
+  gap: number
+  hint: string
+}
+
+export const PHOTO_SPACINGS: SpacingDef[] = [
+  { id: 'snug', name: 'Snug', gap: 4, hint: 'Your photos almost touch' },
+  { id: 'classic', name: 'Classic', gap: 12, hint: 'The traditional film look' },
+  { id: 'roomy', name: 'Roomy', gap: 26, hint: 'A little breathing room' },
+  { id: 'apart', name: 'Long distance', gap: 46, hint: 'A little space — like the miles' },
+]
+
+export const DEFAULT_SPACING: SpacingId = 'classic'
+
+export function isSpacingId(value: string): value is SpacingId {
+  return PHOTO_SPACINGS.some((spacing) => spacing.id === value)
+}
+
+/** The column gap in strip px for a spacing id (falls back to Classic). */
+export function spacingGap(id: SpacingId): number {
+  return PHOTO_SPACINGS.find((spacing) => spacing.id === id)?.gap ?? 12
+}
+
+/** The localStorage key remembering the last chosen spacing */
+export const SPACING_STORAGE_KEY = 'booth-photo-spacing'

@@ -902,12 +902,12 @@ export function BoothView({
       {mode === 'couple' && partnerOnline && phase === 'idle' && (
         <p className="mt-2 text-center text-xs text-stone-500">
           One tap starts the same {gapSeconds}-second countdown on both phones — {shots}{' '}
-          {shots === 1 ? 'pose' : 'poses'} each.
+          poses each.
         </p>
       )}
       {mode === 'pass' && phase === 'idle' && (
         <p className="mt-2 text-center text-xs text-stone-500">
-          {shots} {shots === 1 ? 'pose' : 'poses'} with {gapSeconds}-second breathers —{' '}
+          {shots} poses with {gapSeconds}-second breathers —{' '}
           {hasVibePhotos
             ? `${partnerName ?? 'your partner'}'s photos stay on screen so you can match their vibe.`
             : "you'll get a link for your partner right after."}
