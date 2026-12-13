@@ -16,6 +16,7 @@ import {
   PHOTO_SPACINGS,
   SPACING_STORAGE_KEY,
   type CardDesignId,
+  type PhotoShapeId,
   type SpacingId,
 } from './types'
 
@@ -75,6 +76,9 @@ export interface StripContext {
   caption: string
   date: Date
   roomCode: string
+  /** the shape the photos were captured in — the renderer reads the real
+      ratio off the photos themselves; this is the fallback for edge cases */
+  photoShape?: PhotoShapeId | null
 }
 
 interface ResultViewProps {

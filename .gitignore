@@ -69,3 +69,4 @@ server.log
 /mysql-runtime/
 /mysql-data/
 /tool-results/
+.zcode-site/

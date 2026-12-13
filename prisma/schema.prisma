@@ -23,6 +23,7 @@ model BoothSession {
   code       String   @unique @db.VarChar(16) // 4-char share code, e.g. "K7QP"
   gapSeconds Int      @default(5) // seconds between shots the creator chose
   shotCount  Int      @default(4) // photos per strip the creator picked: 2, 4, 6 or 8
+  photoShape String   @default("landscape") @db.VarChar(16) // shape of every photo: portrait | landscape | square — the partner captures in it too
   nameA      String   @db.VarChar(48) // partner A (creator) display name
   nameB      String?  @db.VarChar(48) // partner B display name
   doneB      Boolean  @default(false) // true once both sides uploaded their photos

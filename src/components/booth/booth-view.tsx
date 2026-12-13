@@ -10,29 +10,35 @@ import { Switch } from '@/components/ui/switch'
 import {
   DEFAULT_FILTER_INTENSITY,
   DEFAULT_GAP_SECONDS,
+  DEFAULT_PHOTO_SHAPE,
   DEFAULT_SHOT_COUNT,
   FILTERS,
   FILTER_INTENSITY_STORAGE_KEY,
   FILTER_STORAGE_KEY,
   GAP_STORAGE_KEY,
   MAX_FILTER_INTENSITY,
+  PHOTO_SHAPE_STORAGE_KEY,
   SHOT_COUNT_STORAGE_KEY,
   clampGapSeconds,
   clampShotCount,
   filterCss,
   isLayoutOption,
+  isPhotoShapeId,
+  photoShapeCss,
   posePromptFor,
   randomFilterId,
   type BoothMode,
   type LayoutOption,
+  type PhotoShapeId,
 } from './types'
 import { renderDemoPhoto } from './demo'
 import { playShutter, playTick } from './audio'
 import { GapControl } from './gap-control'
 import { LayoutControl } from './layout-control'
+import { ShapeControl } from './shape-control'
 
 export interface BoothSocketApi {
-  startSession: (gapSeconds: number, shotCount?: number) => void
+  startSession: (gapSeconds: number, shotCount?: number, photoShape?: PhotoShapeId) => void
   sendPhoto: (index: number, photo: string) => void
   sendComplete: () => void
   sendPreviewFrame: (frame: string) => void
@@ -51,14 +57,20 @@ interface BoothViewProps {
   sessionGap?: number | null
   /** shot count broadcast by the partner who started (live mode) */
   sessionShotCount?: number | null
+  /** photo shape broadcast by the partner who started (live mode) — both
+      sides capture in this shape, the follower gets no choice of their own */
+  sessionPhotoShape?: PhotoShapeId | null
   /** fixed shot count — pass mode: the creator already picked this layout */
   lockedShotCount?: number | null
+  /** fixed photo shape — pass mode: the creator already picked it, the
+      partner's photos are taken in the same shape (no picker for them) */
+  lockedPhotoShape?: PhotoShapeId | null
   /** prefill the pace setting — pass mode uses the creator's chosen gap */
   initialGap?: number
   /** custom header subtitle (pass mode) */
   subtitle?: string | null
   socket: BoothSocketApi
-  onComplete: (photos: string[], gapSeconds: number, shotCount: number) => void
+  onComplete: (photos: string[], gapSeconds: number, shotCount: number, photoShape: PhotoShapeId) => void
   onExit: () => void
 }
 
@@ -80,13 +92,41 @@ function readStoredNumber(key: string): number | null {
   return null
 }
 
-function PhotoSlot({ photo, label }: { photo?: string; label: string }) {
+/* ---------- photo shape: capture + preview crops ---------- */
+
+/** Capture canvas per shape — big enough for prints, small enough to relay. */
+const CAPTURE_SIZES: Record<PhotoShapeId, { w: number; h: number }> = {
+  portrait: { w: 540, h: 720 },
+  landscape: { w: 720, h: 540 },
+  square: { w: 640, h: 640 },
+}
+
+/** Live-preview frame canvas per shape — tiny JPEGs for the socket. */
+const PREVIEW_SIZES: Record<PhotoShapeId, { w: number; h: number }> = {
+  portrait: { w: 120, h: 160 },
+  landscape: { w: 160, h: 120 },
+  square: { w: 128, h: 128 },
+}
+
+/** Center-crop rect of a video frame to a target w/h ratio (like object-cover). */
+function centerCropRect(vw: number, vh: number, target: number) {
+  const src = vw / vh
+  if (src > target) {
+    const sw = vh * target
+    return { sx: (vw - sw) / 2, sy: 0, sw, sh: vh }
+  }
+  const sh = vw / target
+  return { sx: 0, sy: (vh - sh) / 2, sw: vw, sh }
+}
+
+function PhotoSlot({ photo, label, ratioCss }: { photo?: string; label: string; ratioCss: string }) {
   return (
     <div className="flex flex-col items-center gap-1">
       <div
-        className={`aspect-[4/3] w-16 overflow-hidden rounded-lg border sm:w-[4.5rem] ${
+        className={`w-16 overflow-hidden rounded-lg border sm:w-[4.5rem] ${
           photo ? 'border-rose-300 bg-white' : 'border-dashed border-stone-300 bg-stone-100'
         }`}
+        style={{ aspectRatio: ratioCss }}
       >
         {photo ? (
           <img src={photo} alt={`${label} photo`} className="size-full object-cover" />
@@ -109,7 +149,9 @@ export function BoothView({
   partnerPhotos,
   sessionGap,
   sessionShotCount,
+  sessionPhotoShape,
   lockedShotCount,
+  lockedPhotoShape,
   initialGap,
   subtitle,
   socket,
@@ -159,6 +201,12 @@ export function BoothView({
   const [shots, setShots] = useState<LayoutOption>(() =>
     lockedShotCount && isLayoutOption(lockedShotCount) ? lockedShotCount : DEFAULT_SHOT_COUNT,
   )
+  /* The shape of every photo in this strip — portrait, landscape or square.
+     In pass mode it is locked to whatever the creator picked (the partner
+     gets no choice); in live couple mode whoever taps start picks for both. */
+  const [shape, setShape] = useState<PhotoShapeId>(() =>
+    lockedPhotoShape && isPhotoShapeId(lockedPhotoShape) ? lockedPhotoShape : DEFAULT_PHOTO_SHAPE,
+  )
 
   /* Restore the last-used demo/filter/pace/layout settings after mount —
      reading localStorage during render makes server HTML and client HTML
@@ -183,7 +231,15 @@ export function BoothView({
       const stored = readStoredNumber(SHOT_COUNT_STORAGE_KEY)
       if (stored !== null) setShots(clampShotCount(stored))
     }
-  }, [initialGap, lockedShotCount])
+    if (!(lockedPhotoShape && isPhotoShapeId(lockedPhotoShape))) {
+      try {
+        const storedShape = localStorage.getItem(PHOTO_SHAPE_STORAGE_KEY)
+        if (storedShape && isPhotoShapeId(storedShape)) setShape(storedShape)
+      } catch {
+        /* private mode etc. — not important */
+      }
+    }
+  }, [initialGap, lockedShotCount, lockedPhotoShape])
 
   filterIdRef.current = filterId
   filterIntensityRef.current = filterIntensity
@@ -192,6 +248,8 @@ export function BoothView({
   gapRef.current = gapSeconds
   const shotsRef = useRef(shots)
   shotsRef.current = shots
+  const shapeRef = useRef(shape)
+  shapeRef.current = shape
 
   const changeGap = (value: number) => {
     const clamped = clampGapSeconds(value)
@@ -209,6 +267,16 @@ export function BoothView({
     shotsRef.current = value
     try {
       localStorage.setItem(SHOT_COUNT_STORAGE_KEY, String(value))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const changeShape = (value: PhotoShapeId) => {
+    setShape(value)
+    shapeRef.current = value
+    try {
+      localStorage.setItem(PHOTO_SHAPE_STORAGE_KEY, value)
     } catch {
       /* ignore */
     }
@@ -282,34 +350,21 @@ export function BoothView({
   const capturePhoto = (): string | null => {
     const video = videoRef.current
     if (!video || video.readyState < 2 || !video.videoWidth) return null
+    const { w, h } = CAPTURE_SIZES[shapeRef.current]
     const canvas = document.createElement('canvas')
-    canvas.width = 720
-    canvas.height = 540
+    canvas.width = w
+    canvas.height = h
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
     ctx.save()
     // mirror like a selfie preview
     ctx.translate(canvas.width, 0)
     ctx.scale(-1, 1)
-    // center-crop the video to 4:3
-    const vw = video.videoWidth
-    const vh = video.videoHeight
-    const target = 4 / 3
-    const src = vw / vh
-    let sw = vw
-    let sh = vh
-    let sx = 0
-    let sy = 0
-    if (src > target) {
-      sw = vh * target
-      sx = (vw - sw) / 2
-    } else {
-      sh = vw / target
-      sy = (vh - sh) / 2
-    }
+    // center-crop the video to the session's photo shape
+    const crop = centerCropRect(video.videoWidth, video.videoHeight, w / h)
     const css = filterCss(filterIdRef.current, filterIntensityRef.current)
     if (css && css !== 'none') ctx.filter = css
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 720, 540)
+    ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h)
     ctx.restore()
     return canvas.toDataURL('image/jpeg', 0.85)
   }
@@ -341,8 +396,8 @@ export function BoothView({
         setFlash(true)
         playShutter()
         const photo = demoModeRef.current
-          ? await renderDemoPhoto(i)
-          : (capturePhoto() ?? (await renderDemoPhoto(i)))
+          ? await renderDemoPhoto(i, shapeRef.current)
+          : (capturePhoto() ?? (await renderDemoPhoto(i, shapeRef.current)))
         if (mode === 'couple') socket.sendPhoto(i, photo)
         captured[i] = photo
         setPhotos((prev) => {
@@ -364,7 +419,7 @@ export function BoothView({
       setActivePrompt(null)
       if (mode === 'couple') socket.sendComplete()
       setPhase('developing')
-      onComplete(captured, gap, shotCount)
+      onComplete(captured, gap, shotCount, shapeRef.current)
     } finally {
       runningRef.current = false
     }
@@ -378,7 +433,7 @@ export function BoothView({
   useEffect(() => {
     if (sessionRunning && !sessionStartedRef.current) {
       sessionStartedRef.current = true
-      // our partner started on their phone — run at their broadcast pace + layout
+      // our partner started on their phone — run at their broadcast pace + layout + shape
       if (typeof sessionGap === 'number' && sessionGap >= 1) {
         setGapSeconds(sessionGap)
         gapRef.current = sessionGap
@@ -387,12 +442,16 @@ export function BoothView({
         setShots(sessionShotCount)
         shotsRef.current = sessionShotCount
       }
+      if (sessionPhotoShape && isPhotoShapeId(sessionPhotoShape)) {
+        setShape(sessionPhotoShape)
+        shapeRef.current = sessionPhotoShape
+      }
       void runSessionRef.current()
     }
     if (!sessionRunning) {
       sessionStartedRef.current = false
     }
-  }, [sessionRunning, sessionGap, sessionShotCount])
+  }, [sessionRunning, sessionGap, sessionShotCount, sessionPhotoShape])
 
   useEffect(() => {
     return () => {
@@ -416,38 +475,25 @@ export function BoothView({
 
   useEffect(() => {
     if (mode !== 'couple' || !previewOn || cameraState !== 'ready' || !partnerOnline) return
+    const { w, h } = PREVIEW_SIZES[shape]
     const previewCanvas = document.createElement('canvas')
-    previewCanvas.width = 160
-    previewCanvas.height = 120
+    previewCanvas.width = w
+    previewCanvas.height = h
     const ctx = previewCanvas.getContext('2d')
     if (!ctx) return
     const interval = setInterval(() => {
       const video = videoRef.current
       if (!video || video.readyState < 2 || !video.videoWidth) return
       ctx.save()
-      ctx.translate(160, 0)
+      ctx.translate(w, 0)
       ctx.scale(-1, 1)
-      const vw = video.videoWidth
-      const vh = video.videoHeight
-      const target = 4 / 3
-      const src = vw / vh
-      let sw = vw
-      let sh = vh
-      let sx = 0
-      let sy = 0
-      if (src > target) {
-        sw = vh * target
-        sx = (vw - sw) / 2
-      } else {
-        sh = vw / target
-        sy = (vh - sh) / 2
-      }
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 160, 120)
+      const crop = centerCropRect(video.videoWidth, video.videoHeight, w / h)
+      ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h)
       ctx.restore()
       socket.sendPreviewFrame(previewCanvas.toDataURL('image/jpeg', 0.4))
     }, 220)
     return () => clearInterval(interval)
-  }, [mode, previewOn, cameraState, partnerOnline, socket])
+  }, [mode, previewOn, cameraState, partnerOnline, shape, socket])
 
   const startEnabled =
     phase === 'idle' &&
@@ -457,8 +503,8 @@ export function BoothView({
   const handleStart = () => {
     if (!startEnabled) return
     if (mode === 'couple') {
-      // tapping start broadcasts this pace + layout to both phones
-      socket.startSession(gapRef.current, shotsRef.current)
+      // tapping start broadcasts this pace + layout + shape to both phones
+      socket.startSession(gapRef.current, shotsRef.current, shapeRef.current)
     } else {
       void runSession()
     }
@@ -536,7 +582,10 @@ export function BoothView({
       </div>
 
       {/* camera stage */}
-      <div className="relative mt-4 aspect-[4/3] w-full overflow-hidden rounded-2xl bg-stone-900 shadow-xl shadow-rose-100">
+      <div
+        className="relative mt-4 w-full overflow-hidden rounded-2xl bg-stone-900 shadow-xl shadow-rose-100"
+        style={{ aspectRatio: photoShapeCss(shape) }}
+      >
         <video
           ref={videoRef}
           muted
@@ -652,7 +701,7 @@ export function BoothView({
               className="absolute bottom-3 left-3"
             >
               <div className="relative w-24 overflow-hidden rounded-xl border-2 border-white/90 bg-rose-100 shadow-lg sm:w-28">
-                <div className="aspect-[4/3] w-full">
+                <div className="w-full" style={{ aspectRatio: photoShapeCss(shape) }}>
                   <img
                     src={vibePhoto}
                     alt={`${partnerName ?? 'Your partner'}'s pose for this shot`}
@@ -698,7 +747,7 @@ export function BoothView({
               />
               {capturedVibe && (
                 <div className="absolute right-4 top-4 w-20 overflow-hidden rounded-lg border-2 border-white/80 shadow-lg sm:w-24">
-                  <div className="aspect-[4/3] w-full">
+                  <div className="w-full" style={{ aspectRatio: photoShapeCss(shape) }}>
                     <img
                       src={capturedVibe}
                       alt={`${partnerName ?? 'Your partner'}'s matching shot`}
@@ -718,7 +767,7 @@ export function BoothView({
         {mode === 'couple' && partnerOnline && previewOn && (
           <div className="absolute bottom-3 right-3">
             <div className="relative w-24 overflow-hidden rounded-xl border-2 border-white/90 bg-rose-100 shadow-lg sm:w-28">
-              <div className="aspect-[4/3] w-full">
+              <div className="w-full" style={{ aspectRatio: photoShapeCss(shape) }}>
                 <img
                   ref={pipRef}
                   alt={`Live preview of ${partnerName ?? 'your partner'}`}
@@ -766,7 +815,7 @@ export function BoothView({
           </p>
           <div className="flex gap-2">
             {Array.from({ length: shots }).map((_, index) => (
-              <PhotoSlot key={index} photo={photos[index]} label="your" />
+              <PhotoSlot key={index} photo={photos[index]} label="your" ratioCss={photoShapeCss(shape)} />
             ))}
           </div>
         </div>
@@ -779,7 +828,12 @@ export function BoothView({
             </p>
             <div className="flex gap-2">
               {Array.from({ length: shots }).map((_, index) => (
-                <PhotoSlot key={index} photo={partnerPhotos[index]} label="partner" />
+                <PhotoSlot
+                  key={index}
+                  photo={partnerPhotos[index]}
+                  label="partner"
+                  ratioCss={photoShapeCss(shape)}
+                />
               ))}
             </div>
           </div>
@@ -856,6 +910,20 @@ export function BoothView({
                 : mode === 'couple' && partnerOnline
                   ? 'Whoever taps start sets the layout on both phones.'
                   : undefined
+            }
+          />
+          <ShapeControl
+            value={shape}
+            onChange={changeShape}
+            locked={!!lockedPhotoShape}
+            hint={
+              lockedPhotoShape
+                ? `The same shape ${partnerName ?? 'your partner'} picked — both halves of the strip match.`
+                : mode === 'couple' && partnerOnline
+                  ? 'Whoever taps start sets the shape on both phones.'
+                  : mode === 'pass'
+                    ? 'Your partner poses into this same shape — no choice needed on their side.'
+                    : 'Portrait, landscape or square — every photo in this strip takes the shape.'
             }
           />
           <GapControl gap={gapSeconds} onChange={changeGap} />

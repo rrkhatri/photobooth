@@ -240,19 +240,23 @@ io.on('connection', (socket) => {
     },
   )
 
-  socket.on('session:start', (data?: { gapSeconds?: number; shotCount?: number } | null) => {
+  socket.on('session:start', (data?: { gapSeconds?: number; shotCount?: number; photoShape?: string } | null) => {
     // Membership check: the socket must belong to this room.
     if (!room || (role !== 'host' && role !== 'guest')) return
     if (!room.guest || room.activeSession) return
-    // The partner who taps start sets the pace + layout for both phones.
+    // The partner who taps start sets the pace + layout + photo shape for
+    // both phones — the other side captures in the same shape, no choice.
     const raw = Math.round(Number(data?.gapSeconds))
     const gapSeconds = Number.isFinite(raw) ? Math.min(30, Math.max(1, raw)) : 5
     const rawShots = Math.round(Number(data?.shotCount))
     const shotCount = [2, 4, 6, 8].includes(rawShots) ? rawShots : 4
+    const photoShape = ['portrait', 'landscape', 'square'].includes(String(data?.photoShape))
+      ? String(data?.photoShape)
+      : 'landscape'
     room.activeSession = true
     room.session = { photos: new Map(), shotCount }
-    io.to(room.code).emit('session:begin', { gapSeconds, shotCount })
-    console.log(`[session] booth ${room.code} session started (${gapSeconds}s between shots, ${shotCount} photos)`)
+    io.to(room.code).emit('session:begin', { gapSeconds, shotCount, photoShape })
+    console.log(`[session] booth ${room.code} session started (${gapSeconds}s between shots, ${shotCount} photos, ${photoShape})`)
   })
 
   socket.on('photo:captured', (data: { index: number; photo: string }) => {

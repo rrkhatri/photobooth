@@ -11,7 +11,15 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs' && process.env.CLEANUP_ENABLED !== 'false') {
-    const { startCleanupScheduler } = await import('./lib/cleanup')
-    startCleanupScheduler()
+    // A failure here (e.g. the native query engine cannot load on this
+    // platform) must NEVER poison the server: an unhandled rejection from
+    // this hook makes every request answer 500. Log it and keep serving —
+    // only the automatic photo expiry is lost until it is fixed.
+    try {
+      const { startCleanupScheduler } = await import('./lib/cleanup')
+      startCleanupScheduler()
+    } catch (error) {
+      console.error('[cleanup] scheduler failed to start — photos will not auto-expire:', error)
+    }
   }
 }

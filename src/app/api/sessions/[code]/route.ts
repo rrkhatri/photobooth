@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { clampPhotoShape } from '@/components/booth/types'
 import { buildSessionPhotosView } from '@/lib/photos'
 
 // Status endpoint for a "pass the booth" session. While the partner hasn't
@@ -49,6 +50,7 @@ export async function GET(
         nameA: session.nameA,
         gapSeconds: session.gapSeconds,
         shotCount: session.shotCount,
+        photoShape: clampPhotoShape(session.photoShape),
         photosA: view.photosA,
         createdAt: session.createdAt.toISOString(),
       })
@@ -74,6 +76,7 @@ export async function GET(
       nameB: session.nameB,
       gapSeconds: session.gapSeconds,
       shotCount: session.shotCount,
+      photoShape: clampPhotoShape(session.photoShape),
       photosA: view.photosA,
       photosB: view.photosB,
       createdAt: session.createdAt.toISOString(),

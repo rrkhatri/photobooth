@@ -1,5 +1,5 @@
 import { drawHeart } from './strip'
-import { POSE_PROMPTS } from './types'
+import { POSE_PROMPTS, photoShapeRatio, type PhotoShapeId } from './types'
 
 const PALETTES: [string, string][] = [
   ['#fecdd3', '#fda4af'],
@@ -10,12 +10,18 @@ const PALETTES: [string, string][] = [
 
 /**
  * Generate a cute placeholder photo (used when no camera is available,
- * or for trying the booth without a camera).
+ * or for trying the booth without a camera). The canvas matches the
+ * session's photo shape so demo strips lay out like real ones.
  */
-export async function renderDemoPhoto(index: number): Promise<string> {
+export async function renderDemoPhoto(
+  index: number,
+  photoShape: PhotoShapeId = 'landscape',
+): Promise<string> {
   const [c1, c2] = PALETTES[index % PALETTES.length]
-  const W = 720
-  const H = 540
+  const ratio = photoShapeRatio(photoShape)
+  // long edge stays 720 — the shape only changes which side is long
+  const W = ratio >= 1 ? 720 : Math.round(720 * ratio)
+  const H = ratio >= 1 ? Math.round(720 / ratio) : 720
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -26,24 +32,25 @@ export async function renderDemoPhoto(index: number): Promise<string> {
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, W, H)
 
-  // soft vignette
-  const vignette = ctx.createRadialGradient(W / 2, H / 2, 140, W / 2, H / 2, 470)
+  // soft vignette (scaled with the canvas)
+  const outer = Math.round(Math.hypot(W, H) * 0.52)
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, Math.round(outer * 0.3), W / 2, H / 2, outer)
   vignette.addColorStop(0, 'rgba(255,255,255,0)')
   vignette.addColorStop(1, 'rgba(120,20,60,0.18)')
   ctx.fillStyle = vignette
   ctx.fillRect(0, 0, W, H)
 
-  drawHeart(ctx, W / 2, 220, 150, 'rgba(255,255,255,0.45)')
+  drawHeart(ctx, W / 2, Math.round(H * 0.4), Math.round(Math.min(W, H) * 0.28), 'rgba(255,255,255,0.45)')
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = 'rgba(255,255,255,0.98)'
-  ctx.font = 'bold 44px "Segoe UI", "Helvetica Neue", Arial, sans-serif'
-  ctx.fillText(POSE_PROMPTS[index % POSE_PROMPTS.length], W / 2, 425)
+  ctx.font = `bold ${Math.max(28, Math.round(W * 0.061))}px "Segoe UI", "Helvetica Neue", Arial, sans-serif`
+  ctx.fillText(POSE_PROMPTS[index % POSE_PROMPTS.length], W / 2, Math.round(H * 0.78))
 
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
-  ctx.font = '500 22px "Segoe UI", "Helvetica Neue", Arial, sans-serif'
-  ctx.fillText('demo photo', W / 2, 490)
+  ctx.font = `500 ${Math.max(14, Math.round(W * 0.031))}px "Segoe UI", "Helvetica Neue", Arial, sans-serif`
+  ctx.fillText('demo photo', W / 2, Math.round(H * 0.9))
 
   return canvas.toDataURL('image/jpeg', 0.9)
 }

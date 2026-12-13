@@ -1,4 +1,5 @@
-/** Quick check: session:start broadcasts gapSeconds + shotCount in session:begin */
+/** Quick check: session:start broadcasts gapSeconds + shotCount + photoShape
+ *  in session:begin — whoever taps start sets all three for both phones. */
 import { io } from 'socket.io-client'
 
 const A = io('http://localhost:3003', { transports: ['websocket'] })
@@ -16,18 +17,19 @@ A.emit('room:create', { name: 'Rohan' }, (res: { ok: boolean; roomCode?: string;
   if (!res.ok || !res.roomCode) return done(false, 'create failed')
   B.emit('room:join', { code: res.roomCode, name: 'Priya', token: res.joinToken }, (join: { ok: boolean }) => {
     if (!join.ok) return done(false, 'join failed')
-    B.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number }) => {
+    B.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number; photoShape?: string }) => {
       const gap = data?.gapSeconds
       const shots = data?.shotCount
-      if (gap === 8 && shots === 6)
-        done(true, `session:begin broadcast gapSeconds=${gap}, shotCount=${shots}`)
+      const shape = data?.photoShape
+      if (gap === 8 && shots === 6 && shape === 'square')
+        done(true, `session:begin broadcast gapSeconds=${gap}, shotCount=${shots}, photoShape=${shape}`)
       else
         done(
           false,
-          `expected gapSeconds=8 shotCount=6, got ${JSON.stringify(data)}`,
+          `expected gapSeconds=8 shotCount=6 photoShape=square, got ${JSON.stringify(data)}`,
         )
     })
-    A.emit('session:start', { gapSeconds: 8, shotCount: 6 })
+    A.emit('session:start', { gapSeconds: 8, shotCount: 6, photoShape: 'square' })
   })
 })
 

@@ -1,5 +1,5 @@
-import type { BoothMode, CardDesignId, SpacingId } from './types'
-import { spacingGap } from './types'
+import type { BoothMode, CardDesignId, PhotoShapeId, SpacingId } from './types'
+import { photoShapeRatio, spacingGap } from './types'
 
 export interface StripInput {
   mode: BoothMode
@@ -15,6 +15,10 @@ export interface StripInput {
   design?: CardDesignId
   /** space between the two photo columns (couple strips only) */
   spacing?: SpacingId
+  /** the shape the photos were captured in — portrait / landscape / square.
+      Only used as a fallback: the cell ratio is normally read off the photos
+      themselves, so legacy strips keep rendering exactly as before. */
+  photoShape?: PhotoShapeId | null
 }
 
 const SUPERSAMPLE = 2
@@ -22,7 +26,6 @@ const STRIP_W = 520
 const EDGE = 34 // content margin, leaves room for the sprocket holes
 const GAP = 12
 const PHOTO_W = STRIP_W - EDGE * 2 // 452
-const SOLO_PHOTO_H = Math.round((PHOTO_W * 3) / 4) // 339
 const HEADER_H = 54
 const NAMES_H = 24
 const FOOTER_H = 118
@@ -488,22 +491,33 @@ function wrapCaption(ctx: CanvasRenderingContext2D, text: string, maxWidth: numb
 }
 
 /** Compose the classic photobooth strip onto a canvas — works for any
-    layout of 2, 4, 6 or 8 photos (both sides need the same count in couple mode). */
+    layout of 2, 4, 6 or 8 photos (both sides need the same count in couple
+    mode). Photo cells take the shape the photos were captured in (portrait,
+    landscape or square), so the strip height follows the shape. */
 export async function renderStrip(input: StripInput): Promise<HTMLCanvasElement> {
   const countA = input.photosA.filter(Boolean).length
   const countB = input.photosB?.filter(Boolean).length ?? 0
   const couple = input.mode === 'couple' && !!input.nameB && !!input.photosB && countA >= 1 && countB >= 1
   const count = Math.max(1, couple ? Math.min(countA, countB) : countA)
-  // couple layout: photo width follows the chosen space between the columns
-  const coupleGap = couple ? spacingGap(input.spacing ?? 'classic') : 0
-  const couplePhotoW = Math.floor((PHOTO_W - coupleGap) / 2)
-  const couplePhotoH = Math.round((couplePhotoW * 3) / 4)
 
   const theme = THEMES[input.design ?? 'classic']
   const imgsA = await Promise.all(input.photosA.filter(Boolean).map(loadImage))
   const imgsB = couple ? await Promise.all(input.photosB!.filter(Boolean).map(loadImage)) : null
 
-  const photoH = couple ? couplePhotoH : SOLO_PHOTO_H
+  // The photo cells follow the shape the photos were actually captured in:
+  // read it off the first photo's natural size, falling back to the declared
+  // session shape. Every photo in a session shares one shape by construction.
+  const natural = imgsA[0] ? imgsA[0].naturalWidth / imgsA[0].naturalHeight : Number.NaN
+  const photoRatio =
+    Number.isFinite(natural) && natural > 0 ? natural : photoShapeRatio(input.photoShape)
+
+  // couple layout: photo width follows the chosen space between the columns
+  const coupleGap = couple ? spacingGap(input.spacing ?? 'classic') : 0
+  const couplePhotoW = Math.floor((PHOTO_W - coupleGap) / 2)
+  const couplePhotoH = Math.round(couplePhotoW / photoRatio)
+  const soloPhotoH = Math.round(PHOTO_W / photoRatio)
+
+  const photoH = couple ? couplePhotoH : soloPhotoH
   const photosTop = HEADER_H + (couple ? NAMES_H : 0) + 6
   const photosBlock = count * photoH + (count - 1) * GAP
   const stripH = photosTop + photosBlock + FOOTER_H

@@ -130,16 +130,22 @@ async function main() {
   host.emit('photo:captured', { index: 0, photo: 'HOST-PHOTO-NOT-A-DATA-URL' })
   check('non-data-url photo payload dropped', await garbagePhoto)
 
-  // 6. host starts the session — both must get session:begin with gap + layout
-  const hostBegin = new Promise<boolean>((resolve) =>
-    host.once('session:begin', () => resolve(true)),
+  // 6. host starts the session — both must get session:begin with gap + layout + shape
+  const hostBegin = new Promise<{ photoShape?: string }>((resolve) =>
+    host.once('session:begin', (d: { photoShape?: string }) => resolve(d)),
   )
-  const guestBegin = new Promise<boolean>((resolve) =>
-    guest.once('session:begin', () => resolve(true)),
+  const guestBegin = new Promise<{ photoShape?: string }>((resolve) =>
+    guest.once('session:begin', (d: { photoShape?: string }) => resolve(d)),
   )
-  host.emit('session:start', { gapSeconds: 5, shotCount: 6 })
-  check('host got session:begin', await withTimeout(hostBegin, 3000, 'host begin'))
-  check('guest got session:begin', await withTimeout(guestBegin, 3000, 'guest begin'))
+  host.emit('session:start', { gapSeconds: 5, shotCount: 6, photoShape: 'portrait' })
+  const hostBeginData = await withTimeout(hostBegin, 3000, 'host begin')
+  const guestBeginData = await withTimeout(guestBegin, 3000, 'guest begin')
+  check('host got session:begin', !!hostBeginData)
+  check('guest got session:begin', !!guestBeginData)
+  check(
+    'session:begin carries the broadcast photo shape (portrait)',
+    hostBeginData.photoShape === 'portrait' && guestBeginData.photoShape === 'portrait',
+  )
 
   // 7. photo relay — host photo 5 (six-photo layout) goes to guest
   const guestGotPhoto = new Promise<string>((resolve) => {

@@ -1,0 +1,89 @@
+// Booth for Two — SQLite deployment variant
+//
+// Same models as schema.prisma, but for environments without a MySQL server
+// (e.g. single-container cloud deploys). All MySQL-specific native type
+// annotations (@db.VarChar / @db.LongText) are removed — SQLite has no
+// column length limits. Used ONLY for the packaged cloud build:
+//
+//   DATABASE_URL="file:…" bunx prisma generate --schema prisma/schema.sqlite.prisma
+//   DATABASE_URL="file:…" bunx prisma db push   --schema prisma/schema.sqlite.prisma
+//
+// Local development keeps using prisma/schema.prisma (MySQL).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model BoothSession {
+  id         String   @id @default(cuid())
+  code       String   @unique // 4-char share code, e.g. "K7QP"
+  gapSeconds Int      @default(5) // seconds between shots the creator chose
+  shotCount  Int      @default(4) // photos per strip the creator picked: 2, 4, 6 or 8
+  photoShape String   @default("landscape") // portrait | landscape | square — the partner captures in it too
+  nameA      String // partner A (creator) display name
+  nameB      String? // partner B display name
+  doneB      Boolean  @default(false) // true once both sides uploaded their photos
+
+  readyA         DateTime?
+  readyB         DateTime?
+  expiresAt      DateTime?
+  hardExpiresAt  DateTime
+  photosA        String? // DEPRECATED legacy inline photo values
+  photosB        String? // DEPRECATED legacy inline photo values
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  photos Photo[]
+
+  @@index([createdAt])
+  @@index([expiresAt])
+  @@index([hardExpiresAt])
+}
+
+model Photo {
+  id        String   @id @default(cuid())
+  sessionId String?
+  stripId   String?  @unique
+  kind      String // "original" | "generated"
+  side      String? // "a" | "b" for session originals
+  position  Int      @default(0)
+  storage   String // "local" | "s3"
+  path      String // local relative path or S3 object key
+  mimeType  String
+  byteSize  Int
+  createdAt DateTime @default(now())
+  expiresAt       DateTime?
+  deletedAt       DateTime?
+  cleanupAttempts Int       @default(0)
+
+  session BoothSession? @relation(fields: [sessionId], references: [id])
+  strip   Strip?        @relation(fields: [stripId], references: [id])
+
+  @@index([sessionId])
+  @@index([deletedAt, expiresAt])
+}
+
+model Strip {
+  id       String  @id @default(cuid())
+  roomCode String // booth room code, e.g. "LOVE"
+  mode     String // "couple" | "solo"
+  nameA    String
+  nameB    String?
+  caption  String?
+  image    String? // DEPRECATED legacy inline composite
+  photo    Photo?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model CleanupLock {
+  id       Int       @id
+  lockedAt DateTime?
+}

@@ -15,9 +15,11 @@ import { ResultView, type StripContext } from '@/components/booth/result-view'
 import { confirmSessionReady } from '@/components/booth/ack'
 import {
   DEFAULT_CAPTION_COUPLE,
+  photoShapeCss,
   passMarkerKey,
   type PassSession,
   type PassSessionComplete,
+  type PhotoShapeId,
 } from '@/components/booth/types'
 
 type PagePhase =
@@ -70,12 +72,23 @@ function buildStripContext(data: PassSessionComplete): StripContext {
     caption: DEFAULT_CAPTION_COUPLE,
     date: new Date(data.completedAt),
     roomCode: data.code,
+    photoShape: data.photoShape,
   }
 }
 
 /** The creator's photos, shown to the partner before and during their part —
-    so they can improvise and match the vibe. */
-function VibePreview({ name, photos, shotCount }: { name: string; photos: string[]; shotCount: number }) {
+    so they can improvise and match the vibe. Tiles take the session's shape. */
+function VibePreview({
+  name,
+  photos,
+  shotCount,
+  photoShape,
+}: {
+  name: string
+  photos: string[]
+  shotCount: number
+  photoShape: PhotoShapeId
+}) {
   const visible = photos.filter(Boolean)
   if (visible.length === 0) return null
   return (
@@ -88,7 +101,8 @@ function VibePreview({ name, photos, shotCount }: { name: string; photos: string
         {Array.from({ length: shotCount }).map((_, index) => (
           <div
             key={index}
-            className="aspect-[4/3] w-full overflow-hidden rounded-lg border border-rose-200 bg-white"
+            className="w-full overflow-hidden rounded-lg border border-rose-200 bg-white"
+            style={{ aspectRatio: photoShapeCss(photoShape) }}
           >
             {photos[index] ? (
               <img
@@ -247,7 +261,7 @@ export default function BoothSessionPage() {
   )
 
   const handleBoothComplete = useCallback(
-    (photos: string[], _gapSeconds: number, _shotCount: number) => {
+    (photos: string[], _gapSeconds: number, _shotCount: number, _photoShape: PhotoShapeId) => {
       setMyPhotos(photos)
       void submitPartnerPart(photos)
     },
@@ -340,6 +354,7 @@ export default function BoothSessionPage() {
                   name={session.nameA}
                   photos={session.photosA ?? []}
                   shotCount={session.shotCount}
+                  photoShape={session.photoShape}
                 />
 
                 <div className="mt-6 space-y-4">
@@ -383,6 +398,7 @@ export default function BoothSessionPage() {
               sessionRunning={false}
               partnerPhotos={session.photosA ?? []}
               lockedShotCount={session.shotCount}
+              lockedPhotoShape={session.photoShape}
               initialGap={session.gapSeconds}
               subtitle={`${session.nameA}'s photos are pinned on screen — match their vibe`}
               socket={NOOP_SOCKET}

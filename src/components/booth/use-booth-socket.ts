@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { io, type Socket } from 'socket.io-client'
-import { clampGapSeconds, clampShotCount, type CoupleData } from './types'
+import {
+  clampGapSeconds,
+  clampPhotoShape,
+  clampShotCount,
+  type CoupleData,
+  type PhotoShapeId,
+} from './types'
 
 export interface CreateRoomResult {
   ok: boolean
@@ -49,6 +55,7 @@ export function useBoothSocket() {
   const [sessionRunning, setSessionRunning] = useState(false)
   const [sessionGap, setSessionGap] = useState<number | null>(null)
   const [sessionShotCount, setSessionShotCount] = useState<number | null>(null)
+  const [sessionPhotoShape, setSessionPhotoShape] = useState<PhotoShapeId | null>(null)
   const [partnerPhotos, setPartnerPhotos] = useState<string[]>([])
   const [coupleData, setCoupleData] = useState<CoupleData | null>(null)
 
@@ -95,11 +102,12 @@ export function useBoothSocket() {
       setPartnerPhotos([])
       handlersRef.current.onPartnerLeft?.()
     })
-    socket.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number }) => {
+    socket.on('session:begin', (data?: { gapSeconds?: number; shotCount?: number; photoShape?: string }) => {
       setSessionRunning(true)
-      // whoever started picks the pace + layout for both phones
+      // whoever started picks the pace + layout + photo shape for both phones
       setSessionGap(data?.gapSeconds ? clampGapSeconds(data.gapSeconds) : null)
       setSessionShotCount(data?.shotCount ? clampShotCount(data.shotCount) : null)
+      setSessionPhotoShape(data?.photoShape ? clampPhotoShape(data.photoShape) : null)
       setCoupleData(null)
       setPartnerPhotos([])
       handlersRef.current.onSessionBegin?.()
@@ -198,9 +206,12 @@ export function useBoothSocket() {
     [ensureSocket, withAckTimeout],
   )
 
-  const startSession = useCallback((gapSeconds: number, shotCount?: number) => {
-    socketRef.current?.emit('session:start', { gapSeconds, shotCount })
-  }, [])
+  const startSession = useCallback(
+    (gapSeconds: number, shotCount?: number, photoShape?: PhotoShapeId) => {
+      socketRef.current?.emit('session:start', { gapSeconds, shotCount, photoShape })
+    },
+    [],
+  )
 
   const sendPhoto = useCallback((index: number, photo: string) => {
     socketRef.current?.emit('photo:captured', { index, photo })
@@ -219,6 +230,7 @@ export function useBoothSocket() {
     setSessionRunning(false)
     setSessionGap(null)
     setSessionShotCount(null)
+    setSessionPhotoShape(null)
     setPartnerPhotos([])
     setCoupleData(null)
   }, [])
@@ -236,6 +248,7 @@ export function useBoothSocket() {
     setSessionRunning(false)
     setSessionGap(null)
     setSessionShotCount(null)
+    setSessionPhotoShape(null)
     setPartnerPhotos([])
     setCoupleData(null)
   }, [])
@@ -257,6 +270,7 @@ export function useBoothSocket() {
     sessionRunning,
     sessionGap,
     sessionShotCount,
+    sessionPhotoShape,
     partnerPhotos,
     coupleData,
     createRoom,

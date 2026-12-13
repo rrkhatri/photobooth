@@ -10,7 +10,6 @@ import { HomeView } from '@/components/booth/home-view'
 import { WaitingView } from '@/components/booth/waiting-view'
 import { BoothView } from '@/components/booth/booth-view'
 import { ResultView, type StripContext } from '@/components/booth/result-view'
-import { GalleryView } from '@/components/booth/gallery-view'
 import { ShareView } from '@/components/booth/share-view'
 import { confirmSessionReady } from '@/components/booth/ack'
 import {
@@ -19,6 +18,7 @@ import {
   passMarkerKey,
   type BoothMode,
   type PassSession,
+  type PhotoShapeId,
   type View,
 } from '@/components/booth/types'
 
@@ -48,6 +48,7 @@ export default function BoothForTwoPage() {
   const [ownPhotos, setOwnPhotos] = useState<string[]>([])
   const [ownGap, setOwnGap] = useState(5)
   const [ownShots, setOwnShots] = useState(4)
+  const [ownShape, setOwnShape] = useState<PhotoShapeId>('landscape')
   const [ownDone, setOwnDone] = useState(false)
   const [stripCtx, setStripCtx] = useState<StripContext | null>(null)
   const [round, setRound] = useState(0)
@@ -157,10 +158,11 @@ export default function BoothForTwoPage() {
     setView('booth')
   }
 
-  const handleBoothComplete = (photos: string[], gapSeconds: number, shotCount: number) => {
+  const handleBoothComplete = (photos: string[], gapSeconds: number, shotCount: number, photoShape: PhotoShapeId) => {
     setOwnPhotos(photos)
     setOwnGap(gapSeconds)
     setOwnShots(shotCount)
+    setOwnShape(photoShape)
     setOwnDone(true)
   }
 
@@ -187,6 +189,7 @@ export default function BoothForTwoPage() {
       caption: DEFAULT_CAPTION_SOLO,
       date: new Date(),
       roomCode: socket.roomCode ?? 'SOLO',
+      photoShape: ownShape,
     })
 
     const finishSoloFallback = () => {
@@ -207,6 +210,7 @@ export default function BoothForTwoPage() {
             photos: ownPhotos,
             gapSeconds: ownGap,
             shotCount: ownShots,
+            photoShape: ownShape,
           })
           if (cancelled) return
           if (response && response.ok) {
@@ -252,6 +256,7 @@ export default function BoothForTwoPage() {
             caption: DEFAULT_CAPTION_COUPLE,
             date: new Date(),
             roomCode: socket.roomCode ?? '',
+            photoShape: socket.sessionPhotoShape,
           }),
         50,
       )
@@ -261,7 +266,7 @@ export default function BoothForTwoPage() {
     const delay = socket.partnerOnline ? 22000 : 1800
     const timer = setTimeout(finishSoloFallback, delay)
     return () => clearTimeout(timer)
-  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, ownShots, myName, socket.roomCode])
+  }, [ownDone, view, mode, socket.coupleData, socket.partnerOnline, ownPhotos, ownGap, ownShots, ownShape, myName, socket.roomCode, socket.sessionPhotoShape])
 
   /* The moment the partner finishes their part of a pass-the-booth session,
      the strip develops right here. Confirming readiness (once both devices
@@ -287,6 +292,7 @@ export default function BoothForTwoPage() {
       caption: DEFAULT_CAPTION_COUPLE,
       date: new Date(data.completedAt),
       roomCode: data.code,
+      photoShape: data.photoShape,
     })
   }
 
@@ -345,7 +351,6 @@ export default function BoothForTwoPage() {
               onCreate={handleCreate}
               onJoin={handleJoin}
               onSolo={handleSolo}
-              onGallery={() => setView('gallery')}
             />
           )}
 
@@ -369,6 +374,7 @@ export default function BoothForTwoPage() {
               sessionRunning={socket.sessionRunning}
               sessionGap={socket.sessionGap}
               sessionShotCount={socket.sessionShotCount}
+              sessionPhotoShape={socket.sessionPhotoShape}
               partnerPhotos={socket.partnerPhotos}
               socket={boothSocketApi}
               onComplete={handleBoothComplete}
@@ -391,8 +397,6 @@ export default function BoothForTwoPage() {
               onExit={handleEndSession}
             />
           )}
-
-          {view === 'gallery' && <GalleryView onBack={resetToHome} />}
         </motion.div>
       </AnimatePresence>
     </BoothShell>

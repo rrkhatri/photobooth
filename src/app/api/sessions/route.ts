@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { isLayoutOption } from '@/components/booth/types'
+import { isLayoutOption, isPhotoShapeId, type PhotoShapeId } from '@/components/booth/types'
 import { hardExpiryFrom } from '@/lib/expiry'
 import { uploadPhoto, validatePhotoBatch } from '@/lib/photos'
 import { InvalidPhotoError } from '@/lib/storage'
@@ -29,6 +29,11 @@ const CreateSessionSchema = z.object({
     .int()
     .refine(isLayoutOption, 'Photos per strip must be 2, 4, 6 or 8.')
     .default(4),
+  /** the shape of every photo in this strip — the partner captures in it too */
+  photoShape: z
+    .string()
+    .refine(isPhotoShapeId, 'Photo shape must be portrait, landscape or square.')
+    .default('landscape'),
 })
 
 function generateCode(): string {
@@ -49,13 +54,14 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       )
     }
-    const { name, photos, gapSeconds, shotCount } = parsed.data
+    const { name, photos, gapSeconds, shotCount, photoShape } = parsed.data
     if (photos.length !== shotCount) {
       return NextResponse.json(
         { error: 'The photo count does not match the chosen strip layout.' },
         { status: 400 },
       )
     }
+    const shape: PhotoShapeId = isPhotoShapeId(photoShape) ? photoShape : 'landscape'
 
     // Full server-side validation: MIME allowlist, magic bytes, per-photo
     // and per-batch size limits (throws InvalidPhotoError).
@@ -80,6 +86,7 @@ export async function POST(request: NextRequest) {
             code,
             gapSeconds,
             shotCount,
+            photoShape: shape,
             nameA: name,
             hardExpiresAt: hardExpiryFrom(new Date()),
           },

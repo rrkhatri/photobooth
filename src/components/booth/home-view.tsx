@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowRight, Camera, HeartHandshake, Images, KeyRound, Link2, Loader2, Send } from 'lucide-react'
+import { ArrowRight, Camera, HeartHandshake, KeyRound, Link2, Loader2, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -14,7 +14,6 @@ interface HomeViewProps {
   onCreate: (name: string) => Promise<void>
   onJoin: (code: string, name: string, token: string) => Promise<void>
   onSolo: () => void
-  onGallery: () => void
 }
 
 type Panel = 'pass' | 'live' | null
@@ -58,7 +57,6 @@ export function HomeView({
   onCreate,
   onJoin,
   onSolo,
-  onGallery,
 }: HomeViewProps) {
   const [panel, setPanel] = useState<Panel>(null)
   const [livePanel, setLivePanel] = useState<LivePanel>(null)
@@ -216,11 +214,12 @@ export function HomeView({
           </span>
         </button>
 
-        {/* Solo */}
+        {/* Solo — spans the full row so the grid stays balanced now that
+            the gallery entry is hidden (saving strips is hidden too) */}
         <button
           type="button"
           onClick={onSolo}
-          className="rounded-2xl border border-rose-100 bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-lg"
+          className="rounded-2xl border border-rose-100 bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-lg sm:col-span-2"
         >
           <span className="flex items-center gap-3">
             <span className="flex size-10 items-center justify-center rounded-xl bg-pink-100 text-pink-600">
@@ -230,25 +229,6 @@ export function HomeView({
               <span className="block font-semibold text-stone-900">Solo session</span>
               <span className="block text-sm text-stone-500">
                 Just you, 2–8 poses, one cute strip
-              </span>
-            </span>
-          </span>
-        </button>
-
-        {/* Gallery */}
-        <button
-          type="button"
-          onClick={onGallery}
-          className="rounded-2xl border border-rose-100 bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-lg"
-        >
-          <span className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-orange-100 text-orange-600">
-              <Images className="size-5" aria-hidden />
-            </span>
-            <span>
-              <span className="block font-semibold text-stone-900">Our gallery</span>
-              <span className="block text-sm text-stone-500">
-                Every strip you two have saved
               </span>
             </span>
           </span>

@@ -39,6 +39,74 @@ export function clampShotCount(value: number): LayoutOption {
 /** The localStorage key remembering the last chosen layout */
 export const SHOT_COUNT_STORAGE_KEY = 'booth-shot-count'
 
+/* ---------- photo shapes ---------- */
+
+/**
+ * The shape every photo in a session is captured in — portrait, landscape or
+ * square. Whichever partner configures the session picks once; the other
+ * side's photos are taken in the same shape (they get no choice of their own).
+ */
+export type PhotoShapeId = 'portrait' | 'landscape' | 'square'
+
+export interface PhotoShapeDef {
+  id: PhotoShapeId
+  name: string
+  /** width : height as a plain number (w/h) — used by the capture crop and strip cells */
+  ratio: number
+  /** the same ratio as a CSS `aspect-ratio` value, e.g. '3 / 4' */
+  ratioCss: string
+  hint: string
+}
+
+export const PHOTO_SHAPES: PhotoShapeDef[] = [
+  {
+    id: 'portrait',
+    name: 'Portrait',
+    ratio: 3 / 4,
+    ratioCss: '3 / 4',
+    hint: 'Tall 3:4 — the classic photobooth proportion',
+  },
+  {
+    id: 'landscape',
+    name: 'Landscape',
+    ratio: 4 / 3,
+    ratioCss: '4 / 3',
+    hint: 'Wide 4:3 — room for the scenery behind you',
+  },
+  {
+    id: 'square',
+    name: 'Square',
+    ratio: 1,
+    ratioCss: '1 / 1',
+    hint: 'Neat 1:1 — social-feed ready',
+  },
+]
+
+/** The default keeps today's behaviour: photos come out 4:3 landscape */
+export const DEFAULT_PHOTO_SHAPE: PhotoShapeId = 'landscape'
+
+export function isPhotoShapeId(value: unknown): value is PhotoShapeId {
+  return typeof value === 'string' && PHOTO_SHAPES.some((shape) => shape.id === value)
+}
+
+/** Snap any value to a valid shape id (falls back to the default) */
+export function clampPhotoShape(value: unknown): PhotoShapeId {
+  return isPhotoShapeId(value) ? value : DEFAULT_PHOTO_SHAPE
+}
+
+/** w/h ratio for a shape id (falls back to the default shape's ratio) */
+export function photoShapeRatio(id: PhotoShapeId | string | null | undefined): number {
+  return PHOTO_SHAPES.find((shape) => shape.id === id)?.ratio ?? 4 / 3
+}
+
+/** CSS aspect-ratio value ('3 / 4') for a shape id */
+export function photoShapeCss(id: PhotoShapeId | string | null | undefined): string {
+  return PHOTO_SHAPES.find((shape) => shape.id === id)?.ratioCss ?? '4 / 3'
+}
+
+/** The localStorage key remembering the last chosen shape */
+export const PHOTO_SHAPE_STORAGE_KEY = 'booth-photo-shape'
+
 /* ---------- "pass the booth" sessions ---------- */
 
 export interface PassSessionAwaiting {
@@ -48,6 +116,8 @@ export interface PassSessionAwaiting {
   gapSeconds: number
   /** how many photos the creator picked for this strip */
   shotCount: number
+  /** the shape the creator picked — the partner's photos are taken in it too */
+  photoShape: PhotoShapeId
   /** the creator's finished photos — shown to the partner so they can match the vibe */
   photosA: string[]
   createdAt: string
@@ -60,6 +130,8 @@ export interface PassSessionComplete {
   nameB: string | null
   gapSeconds: number
   shotCount: number
+  /** the shape both halves of the strip were taken in */
+  photoShape: PhotoShapeId
   photosA: string[]
   photosB: string[]
   createdAt: string
