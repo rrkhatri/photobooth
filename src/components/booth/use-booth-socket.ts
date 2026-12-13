@@ -43,6 +43,18 @@ interface PartnerPhotoEvent {
  * Lazily connects to the booth relay service and manages room + session state.
  * The socket is created on first use (create/join a booth) so solo users
  * never touch it.
+ *
+ * Where the relay lives depends on the deployment:
+ *   • single-port runtimes (ZCode Sites cloud, a custom server using
+ *     relay-attach.ts): the relay is embedded in the app's own HTTP server
+ *     and answers same-origin at the DEFAULT engine.io path (/socket.io).
+ *   • this workspace's preview host: a standalone relay on port 3003
+ *     (mini-services/booth-service), reached same-origin through Caddy,
+ *     which routes by the XTransformPort query param.
+ *   • any other deployment: set NEXT_PUBLIC_BOOTH_SERVICE_URL (build-time)
+ *     to the relay's public base URL, e.g. https://booth-ws.example.com.
+ * We probe which route answers an engine.io handshake before creating the
+ * socket, so the app works on all of the above without configuration.
  */
 export function useBoothSocket() {
   const socketRef = useRef<Socket | null>(null)
@@ -61,29 +73,27 @@ export function useBoothSocket() {
 
   const handlersRef = useRef<SocketHandlers>({})
   const frameHandlerRef = useRef<((frame: string) => void) | null>(null)
+  const socketPromiseRef = useRef<Promise<Socket> | null>(null)
 
-  const ensureSocket = useCallback(() => {
-    if (socketRef.current) return socketRef.current
-    // On this project's preview host, the relay service is reached
-    // same-origin through Caddy using the XTransformPort query param
-    // (never a port in the URL — see Caddyfile; do not change the path,
-    // Caddy uses it to forward to the right port).
-    // On other deployments, set NEXT_PUBLIC_BOOTH_SERVICE_URL to the relay
-    // service's public base URL, e.g. https://booth-ws.example.com
-    const serviceUrl = process.env.NEXT_PUBLIC_BOOTH_SERVICE_URL ?? ''
-    const socket = io(
-      serviceUrl ? `${serviceUrl.replace(/\/+$/, '')}/` : '/?XTransformPort=3003',
-      {
-        transports: ['websocket', 'polling'],
-        forceNew: true,
-        reconnection: true,
-        reconnectionAttempts: 5,
-        reconnectionDelay: 1000,
-        timeout: 10000,
-      },
-    )
-    socketRef.current = socket
+  /** Probe whether same-origin /socket.io answers an engine.io handshake
+   * (i.e. the relay is embedded in the app server). One cheap request,
+ * cached for the lifetime of this hook — done before the first room
+   * create/join, never blocking solo mode. */
+  const probeSameOriginRelay = useCallback(async (): Promise<boolean> => {
+    try {
+      const response = await fetch(`/socket.io/?EIO=4&transport=polling&probe=${Date.now()}`, {
+        cache: 'no-store',
+      })
+      if (!response.ok) return false
+      const text = (await response.text()).trim()
+      // engine.io OPEN packet: 0{"sid":…
+      return text.startsWith('0{')
+    } catch {
+      return false
+    }
+  }, [])
 
+  const wireSocket = useCallback((socket: Socket) => {
     socket.on('connect', () => setConnected(true))
     socket.on('disconnect', () => {
       setConnected(false)
@@ -130,6 +140,42 @@ export function useBoothSocket() {
     return socket
   }, [])
 
+  /** Resolve (and lazily create) the relay socket. Decides the connect URL
+   * once per hook lifetime: same-origin default path when an embedded relay
+   * answers there, otherwise the preview host's XTransformPort route. */
+  const getSocket = useCallback((): Promise<Socket> => {
+    if (socketRef.current) return Promise.resolve(socketRef.current)
+    if (socketPromiseRef.current) return socketPromiseRef.current
+    const promise = (async () => {
+      const serviceUrl = process.env.NEXT_PUBLIC_BOOTH_SERVICE_URL ?? ''
+      let url = serviceUrl ? `${serviceUrl.replace(/\/+$/, '')}/` : '/'
+      if (!serviceUrl) {
+        const sameOrigin = await probeSameOriginRelay()
+        if (!sameOrigin) {
+          // no embedded relay answering same-origin — the preview host
+          // runs the standalone relay on port 3003 and its Caddy routes
+          // this query param to it (see Caddyfile; do not change the path,
+          // Caddy uses it to forward to the right port).
+          url = '/?XTransformPort=3003'
+        }
+      }
+      const socket = wireSocket(
+        io(url, {
+          transports: ['websocket', 'polling'],
+          forceNew: true,
+          reconnection: true,
+          reconnectionAttempts: 5,
+          reconnectionDelay: 1000,
+          timeout: 10000,
+        }),
+      )
+      socketRef.current = socket
+      return socket
+    })()
+    socketPromiseRef.current = promise
+    return promise
+  }, [probeSameOriginRelay, wireSocket])
+
   const setHandlers = useCallback((handlers: SocketHandlers) => {
     handlersRef.current = handlers
   }, [])
@@ -163,47 +209,51 @@ export function useBoothSocket() {
 
   const createRoom = useCallback(
     (name: string): Promise<CreateRoomResult> => {
-      const socket = ensureSocket()
-      return withAckTimeout((done) => {
-        const send = () => socket.emit('room:create', { name }, done)
-        if (socket.connected) {
-          send()
-        } else {
-          socket.once('connect', send)
+      const run = async (): Promise<CreateRoomResult> => {
+        const socket = await getSocket()
+        const result = await withAckTimeout((done) => {
+          const send = () => socket.emit('room:create', { name }, done)
+          if (socket.connected) {
+            send()
+          } else {
+            socket.once('connect', send)
+          }
+        })
+        const res = result as CreateRoomResult
+        if (res.ok && res.roomCode) {
+          setRoomCode(res.roomCode)
+          setJoinToken(res.joinToken ?? null)
         }
-      }).then((res) => {
-        const result = res as CreateRoomResult
-        if (result.ok && result.roomCode) {
-          setRoomCode(result.roomCode)
-          setJoinToken(result.joinToken ?? null)
-        }
-        return result
-      })
+        return res
+      }
+      return run()
     },
-    [ensureSocket, withAckTimeout],
+    [getSocket, withAckTimeout],
   )
 
   const joinRoom = useCallback(
     (code: string, name: string, token: string): Promise<JoinRoomResult> => {
-      const socket = ensureSocket()
-      return withAckTimeout((done) => {
-        const send = () => socket.emit('room:join', { code, name, token }, done)
-        if (socket.connected) {
-          send()
-        } else {
-          socket.once('connect', send)
-        }
-      }).then((res) => {
-        const result = res as JoinRoomResult
-        if (result.ok) {
+      const run = async (): Promise<JoinRoomResult> => {
+        const socket = await getSocket()
+        const result = await withAckTimeout((done) => {
+          const send = () => socket.emit('room:join', { code, name, token }, done)
+          if (socket.connected) {
+            send()
+          } else {
+            socket.once('connect', send)
+          }
+        })
+        const res = result as JoinRoomResult
+        if (res.ok) {
           setRoomCode(code.trim().toUpperCase())
-          setPartnerName(result.partnerName ?? null)
+          setPartnerName(res.partnerName ?? null)
           setPartnerOnline(true)
         }
-        return result
-      })
+        return res
+      }
+      return run()
     },
-    [ensureSocket, withAckTimeout],
+    [getSocket, withAckTimeout],
   )
 
   const startSession = useCallback(
@@ -240,6 +290,7 @@ export function useBoothSocket() {
     intentionalLeave.current = true
     socketRef.current?.disconnect()
     socketRef.current = null
+    socketPromiseRef.current = null
     setConnected(false)
     setRoomCode(null)
     setJoinToken(null)
@@ -258,6 +309,7 @@ export function useBoothSocket() {
       intentionalLeave.current = true
       socketRef.current?.disconnect()
       socketRef.current = null
+      socketPromiseRef.current = null
     }
   }, [])
 

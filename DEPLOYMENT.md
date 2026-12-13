@@ -305,6 +305,17 @@ bun index.ts            # or: node --experimental-strip-types index.ts
 The relay listens on path `/` (do not change it — the bundled Caddyfile
 routes on it). Proxy that path with WebSocket upgrades:
 
+**How the browser finds the relay (use-booth-socket.ts):** before creating
+the socket it probes same-origin `/socket.io` with a plain engine.io
+handshake. If an embedded relay answers there (single-port deploys where the
+relay is attached to the app's own HTTP server — see
+`mini-services/booth-service/relay-attach.ts`), it connects to it — no
+configuration, no second port, no query params. Otherwise it falls back to
+the workspace preview route (`/?XTransformPort=3003`, routed by the preview
+host's Caddy to the standalone relay on port 3003). Setting
+`NEXT_PUBLIC_BOOTH_SERVICE_URL` at build time overrides both probes and
+connects straight to that URL.
+
 **Caddy**
 
 ```
